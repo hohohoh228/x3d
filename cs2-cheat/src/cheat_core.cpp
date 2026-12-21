@@ -174,6 +174,7 @@ std::vector<BoolField> bool_fields() {
         {"watermark_speed", &cfg::watermark_speed},
         {"watermark_time", &cfg::watermark_time},
         {"watermark_version", &cfg::watermark_version},
+        {"watermark_only_menu", &cfg::watermark_only_menu},
         {"show_active_features", &cfg::show_active_features},
         {"show_fps", &cfg::show_fps},
         {"menu_scanlines", &cfg::menu_scanlines},
@@ -193,6 +194,38 @@ std::vector<BoolField> bool_fields() {
         {"collapsed_6", &cfg::section_collapsed[6]},
         {"collapsed_7", &cfg::section_collapsed[7]},
         {"collapsed_8", &cfg::section_collapsed[8]},
+        {"group_open_0", &cfg::group_open[0]},
+        {"group_open_1", &cfg::group_open[1]},
+        {"group_open_2", &cfg::group_open[2]},
+        {"group_open_3", &cfg::group_open[3]},
+        {"group_open_4", &cfg::group_open[4]},
+        {"group_open_5", &cfg::group_open[5]},
+        {"group_open_6", &cfg::group_open[6]},
+        {"group_open_7", &cfg::group_open[7]},
+        {"group_open_8", &cfg::group_open[8]},
+        {"group_open_9", &cfg::group_open[9]},
+        {"group_open_10", &cfg::group_open[10]},
+        {"group_open_11", &cfg::group_open[11]},
+        {"group_open_12", &cfg::group_open[12]},
+        {"group_open_13", &cfg::group_open[13]},
+        {"group_open_14", &cfg::group_open[14]},
+        {"group_open_15", &cfg::group_open[15]},
+        {"group_open_16", &cfg::group_open[16]},
+        {"group_open_17", &cfg::group_open[17]},
+        {"group_open_18", &cfg::group_open[18]},
+        {"group_open_19", &cfg::group_open[19]},
+        {"group_open_20", &cfg::group_open[20]},
+        {"group_open_21", &cfg::group_open[21]},
+        {"group_open_22", &cfg::group_open[22]},
+        {"group_open_23", &cfg::group_open[23]},
+        {"group_open_24", &cfg::group_open[24]},
+        {"group_open_25", &cfg::group_open[25]},
+        {"group_open_26", &cfg::group_open[26]},
+        {"group_open_27", &cfg::group_open[27]},
+        {"group_open_28", &cfg::group_open[28]},
+        {"group_open_29", &cfg::group_open[29]},
+        {"group_open_30", &cfg::group_open[30]},
+        {"group_open_31", &cfg::group_open[31]},
     };
 }
 
@@ -476,10 +509,9 @@ int run(const Options& options) {
         int local_ping = -1;
         float game_fps = -1.0f;
         if (client != 0) {
-            // Real CS2 frame rate: sample the engine frame counter from
-            // CGlobalVarsBase::m_nFrameCount (+0x04) over wall-clock time.
-            // (m_flFrameTime is not a reliable FPS source: it may be stale or a
-            // fixed tick interval.)
+            // Real CS2 frame rate: sample CGlobalVarsBase::m_nFrameCount
+            // (+0x04) over a 0.5 s window (averaged, never overlay/menu FPS).
+            // m_flFrameTime is not reliable (stale/fixed tick interval).
             const std::uintptr_t gv_rva =
                 offsets::dwGlobalVars != 0 ? offsets::dwGlobalVars : 0x222AAD0;
             const auto now_fps = std::chrono::steady_clock::now();
@@ -496,17 +528,17 @@ int run(const Options& options) {
                     } else {
                         const double elapsed =
                             std::chrono::duration<double>(now_fps - fps_last_time).count();
-                        if (elapsed >= 0.25) {
+                        if (elapsed >= 0.5) {
                             const std::uint32_t delta = frame_count - fps_last_count;
                             fps_last_count = frame_count;
                             fps_last_time = now_fps;
-                            if (delta > 0 && elapsed < 2.0) {
+                            if (delta > 0 && elapsed < 3.0) {
                                 const float instant = std::clamp(
                                     static_cast<float>(delta / elapsed), 1.0f, 1000.0f);
                                 game_fps_smoothed =
                                     game_fps_smoothed <= 0.0f
                                         ? instant
-                                        : game_fps_smoothed * 0.35f + instant * 0.65f;
+                                        : game_fps_smoothed * 0.45f + instant * 0.55f;
                                 game_fps_updated = now_fps;
                             }
                         }
@@ -514,40 +546,27 @@ int run(const Options& options) {
                 }
             }
             if (game_fps_smoothed > 0.0f &&
-                std::chrono::duration<double>(now_fps - game_fps_updated).count() <= 1.5) {
+                std::chrono::duration<double>(now_fps - game_fps_updated).count() <= 2.5) {
                 game_fps = game_fps_smoothed;
             } else {
                 game_fps = -1.0f;
                 game_fps_smoothed = -1.0f;
             }
 
-            // Local player ping (CCSPlayerController::m_iPing). Require a valid
-            // pawn handle like the CS2 scoreboard does, so lobby/loading values
-            // are ignored.
+            // Local player ping (CCSPlayerController::m_iPing). A zero or
+            // out-of-range value means "unavailable" -> render N/A, never "0".
             const std::uintptr_t ping_offset =
                 offsets::m_iPing != 0 ? offsets::m_iPing : 0x838;
             std::uintptr_t controller = 0;
+            local_ping = -1;
             if (offsets::dwLocalPlayerController != 0 &&
                 mem.read<std::uintptr_t>(client + offsets::dwLocalPlayerController,
                                          controller) &&
                 controller > 0x10000 && controller < 0x7FFFFFFFFFFFULL) {
-                bool valid_controller = true;
-                if (offsets::m_hPlayerPawn != 0) {
-                    std::uint32_t pawn_handle = 0;
-                    if (mem.read<std::uint32_t>(controller + offsets::m_hPlayerPawn,
-                                                pawn_handle)) {
-                        const std::uint32_t index = pawn_handle & 0x7FFFu;
-                        if (index == 0 || index == 0x7FFFu) valid_controller = false;
-                    } else {
-                        valid_controller = false;
-                    }
-                }
-                if (valid_controller) {
-                    std::uint32_t ping = 0;
-                    if (mem.read<std::uint32_t>(controller + ping_offset, ping) &&
-                        ping <= 10000u) {
-                        local_ping = static_cast<int>(ping);
-                    }
+                std::uint32_t ping = 0;
+                if (mem.read<std::uint32_t>(controller + ping_offset, ping) &&
+                    ping > 0u && ping <= 5000u) {
+                    local_ping = static_cast<int>(ping);
                 }
             }
             std::uintptr_t pawn = 0;

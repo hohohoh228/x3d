@@ -12,6 +12,7 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -126,6 +127,9 @@ struct Shared {
     std::uint64_t panic_armed_until = 0;
     std::uint64_t reset_armed_until = 0;
     bool hover_gear = false;
+    int hover_gear_group = -1;
+    std::array<double, cfg::kMaxMenuGroups> group_expand{};
+    std::array<double, cfg::kMaxMenuGroups> group_gear_hover{};
     bool esp_settings_open = false;
     double settings_scroll = 0.0;
     int hover_row = -1;
@@ -140,6 +144,7 @@ struct Shared {
     int slider_row = -1;
     int slider_tab = -1;
     int slider_item = -1;
+    int slider_group = -1;
     int hover_zone = 0;
     POINT drag_start{0, 0};
     bool editing_text = false;
@@ -150,6 +155,14 @@ struct Shared {
     bool input_ready = false;
     POINT drag_offset{0, 0};
     std::uint64_t started_tick = 0;
+    // Windows input blocking while the menu is open (game thread message hook
+    // for the in-process DLL build, low-level hooks for the helper fallback).
+    HHOOK input_hook = nullptr;
+    HHOOK mouse_ll_hook = nullptr;
+    HHOOK keyboard_ll_hook = nullptr;
+    bool hooks_installed = false;
+    std::atomic<bool> input_blocked{false};
+    bool editing_focus_menu = false;
 
     std::atomic<bool> running{false};
     HANDLE ready = nullptr;
@@ -402,9 +415,20 @@ struct MenuLayout {
     std::vector<RECT> tabs;
     std::vector<RECT> rows;
     std::vector<int> row_items;
+    std::vector<int> row_group;
+    std::vector<unsigned char> row_header;
+    std::vector<unsigned char> row_dimmed;
+    std::vector<int> row_clip_top;
+    std::vector<int> row_clip_bottom;
+    std::vector<RECT> group_blocks;
+    std::vector<double> group_ease;
     int section_y = 0;
     int rows_start = 0;
     int row_h = 0;
+    int group_h = 0;
+    int group_pad = 0;
+    int group_gap = 0;
+    int content_bottom = 0;
     int width = 0;
     int height = 0;
     int footer_y = 0;
@@ -413,6 +437,12 @@ struct MenuLayout {
     double max_scroll = 0.0;
     bool collapsed = false;
 };
+
+double ease_out_cubic(double t) {
+    t = std::clamp(t, 0.0, 1.0);
+    const double inv = 1.0 - t;
+    return 1.0 - inv * inv * inv;
+}
 
 int row_height() { return mscaled(27); }
 
@@ -485,32 +515,87 @@ MenuLayout compute_layout() {
                                 std::max(view_y + mscaled(40), layout.footer_y - mscaled(6))};
     layout.footer = RECT{rail_w + mscaled(8), layout.footer_y, w - mscaled(10), h};
 
-    layout.row_h = std::max(mscaled(22), mscaled(27));
+    layout.row_h = std::max(mscaled(22), mscaled(26));
+    layout.group_h = std::max(mscaled(30), mscaled(32));
+    layout.group_pad = mscaled(4);
+    layout.group_gap = mscaled(6);
     layout.rows_start = layout.settings_view.top;
-    layout.collapsed =
-        cfg::section_collapse.load() && cfg::section_collapsed[cfg::current_tab()].load();
+    layout.group_ease.assign(cfg::kMaxMenuGroups, 0.0);
+    layout.collapsed = false;
+
     const std::string needle = lower_ascii(narrow_ascii(g.search_query));
-    if (layout.collapsed) {
-        layout.row_items.clear();
-    } else if (needle.empty()) {
-        layout.row_items = cfg::tab_item_indices(cfg::current_tab());
-    } else {
-        const std::vector<cfg::MenuItem> all_items = cfg::menu_items();
-        for (const int idx : cfg::tab_item_indices(cfg::current_tab())) {
-            if (idx < 0 || idx >= static_cast<int>(all_items.size())) continue;
-            const cfg::MenuItem& item = all_items[static_cast<std::size_t>(idx)];
-            if (item.kind == cfg::ItemKind::Header) continue;
-            if (item_matches_search(item, needle)) layout.row_items.push_back(idx);
+    const std::vector<cfg::MenuItem> all_items = cfg::menu_items();
+    const std::vector<cfg::TabGroupRef> groups = cfg::tab_groups(cfg::current_tab());
+    const RECT& sv = layout.settings_view;
+
+    int y = layout.rows_start;
+    for (const cfg::TabGroupRef& gref : groups) {
+        if (gref.header_index < 0 ||
+            gref.header_index >= static_cast<int>(all_items.size())) {
+            continue;
         }
+        const cfg::MenuItem& header = all_items[static_cast<std::size_t>(gref.header_index)];
+        if (header.kind != cfg::ItemKind::Header || !header.is_group_header) continue;
+        const int gid = std::clamp(header.group_index, 0, cfg::kMaxMenuGroups - 1);
+        std::vector<int> visible;
+        bool forced_open = false;
+        if (!needle.empty()) {
+            const bool header_match =
+                header.label != nullptr && lower_ascii(header.label).find(needle) != std::string::npos;
+            if (header_match) {
+                visible = gref.items;
+                forced_open = true;
+            } else {
+                for (const int idx : gref.items) {
+                    if (idx < 0 || idx >= static_cast<int>(all_items.size())) continue;
+                    if (item_matches_search(all_items[static_cast<std::size_t>(idx)], needle)) {
+                        visible.push_back(idx);
+                    }
+                }
+                if (!visible.empty()) forced_open = true;
+            }
+            if (visible.empty()) continue;
+        } else {
+            visible = gref.items;
+        }
+        const double ease = forced_open ? 1.0 : ease_out_cubic(g.group_expand[gid]);
+        layout.group_ease[static_cast<std::size_t>(gid)] = ease;
+        const int full_content_h =
+            layout.group_pad * 2 + static_cast<int>(visible.size()) * layout.row_h;
+        const int anim_h = static_cast<int>(std::lround(full_content_h * ease));
+
+        const RECT header_rect{sv.left + mscaled(4), y, sv.right - mscaled(14), y + layout.group_h};
+        layout.rows.push_back(header_rect);
+        layout.row_items.push_back(gref.header_index);
+        layout.row_group.push_back(gid);
+        layout.row_header.push_back(1);
+        layout.row_dimmed.push_back(0);
+        layout.row_clip_top.push_back(header_rect.top);
+        layout.row_clip_bottom.push_back(header_rect.bottom);
+
+        const int content_y = header_rect.bottom;
+        if (anim_h > 0) {
+            layout.group_blocks.push_back(
+                RECT{sv.left + mscaled(4), content_y, sv.right - mscaled(14), content_y + anim_h});
+            int ry = content_y + layout.group_pad;
+            const bool dim = header.group_toggle != nullptr && !header.group_toggle->load();
+            for (const int idx : visible) {
+                layout.rows.push_back(
+                    RECT{sv.left + mscaled(9), ry, sv.right - mscaled(19), ry + layout.row_h});
+                layout.row_items.push_back(idx);
+                layout.row_group.push_back(gid);
+                layout.row_header.push_back(0);
+                layout.row_dimmed.push_back(dim ? 1 : 0);
+                layout.row_clip_top.push_back(content_y);
+                layout.row_clip_bottom.push_back(content_y + anim_h);
+                ry += layout.row_h;
+            }
+        }
+        y = content_y + anim_h + layout.group_gap;
     }
-    for (std::size_t i = 0; i < layout.row_items.size(); ++i) {
-        const int y = layout.rows_start + static_cast<int>(i) * layout.row_h;
-        layout.rows.push_back(RECT{layout.settings_view.left + mscaled(4), y,
-                                   layout.settings_view.right - mscaled(14), y + layout.row_h});
-    }
-    const double content_bottom =
-        layout.rows_start + static_cast<double>(layout.row_items.size()) * layout.row_h;
-    layout.max_scroll = std::max(0.0, content_bottom - layout.settings_view.bottom + mscaled(8));
+    layout.content_bottom = y;
+    layout.max_scroll = std::max(0.0, static_cast<double>(y - layout.settings_view.bottom) +
+                                          mscaled(8));
     return layout;
 }
 
@@ -523,7 +608,34 @@ int hit_menu_row(const MenuLayout& layout, POINT pt) {
     if (!PtInRect(&layout.settings_view, pt)) return -1;
     POINT content{pt.x, pt.y + static_cast<int>(std::lround(g.settings_scroll))};
     for (std::size_t i = 0; i < layout.rows.size(); ++i) {
+        if (i < layout.row_clip_top.size() &&
+            (content.y < layout.row_clip_top[i] || content.y >= layout.row_clip_bottom[i])) {
+            continue;
+        }
         if (PtInRect(&layout.rows[i], content)) return static_cast<int>(i);
+    }
+    return -1;
+}
+
+RECT group_gear_rect(const MenuLayout& layout, const RECT& header_row) {
+    const int size = mscaled(26);
+    const int top = (header_row.top + header_row.bottom - size) / 2;
+    return RECT{header_row.right - size - mscaled(8), top,
+                header_row.right - mscaled(8), top + size};
+}
+
+RECT group_toggle_rect(const MenuLayout& layout, const RECT& header_row) {
+    (void)layout;
+    return RECT{header_row.left + mscaled(7), header_row.top,
+                header_row.left + mscaled(51), header_row.bottom};
+}
+
+int find_menu_row_for(const MenuLayout& layout, int group, int item_index) {
+    for (std::size_t i = 0; i < layout.rows.size(); ++i) {
+        if (i < layout.row_header.size() && layout.row_header[i]) continue;
+        if (layout.row_group[i] == group && layout.row_items[i] == item_index) {
+            return static_cast<int>(i);
+        }
     }
     return -1;
 }
@@ -812,6 +924,80 @@ std::string lower_ascii_copy(std::string text) {
     return text;
 }
 
+void draw_gdi_switch(HDC dc, const RECT& r, bool on) {
+    const int h = r.bottom - r.top;
+    HBRUSH bg = CreateSolidBrush(on ? RGB(kRed.r, kRed.g, kRed.b) : RGB(26, 14, 18));
+    HPEN pen = CreatePen(PS_SOLID, 1, on ? RGB(kRedBright.r, kRedBright.g, kRedBright.b)
+                                         : RGB(120, 46, 50));
+    HGDIOBJ ob = SelectObject(dc, bg);
+    HGDIOBJ op = SelectObject(dc, pen);
+    RoundRect(dc, r.left, r.top, r.right, r.bottom, h, h);
+    SelectObject(dc, op);
+    SelectObject(dc, ob);
+    DeleteObject(pen);
+    DeleteObject(bg);
+    const int rad = h / 2;
+    const int cy = (r.top + r.bottom) / 2;
+    const int cx = on ? r.right - rad : r.left + rad;
+    const int kr = std::max(1, rad - mscaled(3));
+    HBRUSH kb = CreateSolidBrush(on ? RGB(255, 236, 238) : RGB(135, 76, 80));
+    HGDIOBJ okb = SelectObject(dc, kb);
+    HGDIOBJ okp = SelectObject(dc, GetStockObject(NULL_PEN));
+    Ellipse(dc, cx - kr, cy - kr, cx + kr + 1, cy + kr + 1);
+    SelectObject(dc, okp);
+    SelectObject(dc, okb);
+    DeleteObject(kb);
+}
+
+void draw_gdi_gear(HDC dc, int cx, int cy, int radius, double rotation, Rgb color,
+                   double glow) {
+    if (glow > 0.01) {
+        const int level = static_cast<int>(std::min(90.0, 25.0 + 55.0 * glow));
+        HPEN gp = CreatePen(PS_SOLID, std::max(2, mscaled(2)), RGB(level, 8, 12));
+        HGDIOBJ ogp = SelectObject(dc, gp);
+        HGDIOBJ ogb = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        Ellipse(dc, cx - radius - mscaled(5), cy - radius - mscaled(5),
+                cx + radius + mscaled(5), cy + radius + mscaled(5));
+        SelectObject(dc, ogb);
+        SelectObject(dc, ogp);
+        DeleteObject(gp);
+    }
+    HPEN pen = CreatePen(PS_SOLID, std::max(1, mscaled(2)), RGB(color.r, color.g, color.b));
+    HGDIOBJ old_pen = SelectObject(dc, pen);
+    HGDIOBJ old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+    const int tooth_in = radius * 3 / 4;
+    const int tooth_out = radius * 6 / 5;
+    for (int i = 0; i < 6; ++i) {
+        const double ang = rotation + static_cast<double>(i) * (3.14159265358979323846 / 3.0);
+        const int x0 = cx + static_cast<int>(std::lround(std::cos(ang) * tooth_in));
+        const int y0 = cy + static_cast<int>(std::lround(std::sin(ang) * tooth_in));
+        const int x1 = cx + static_cast<int>(std::lround(std::cos(ang) * tooth_out));
+        const int y1 = cy + static_cast<int>(std::lround(std::sin(ang) * tooth_out));
+        MoveToEx(dc, x0, y0, nullptr);
+        LineTo(dc, x1, y1);
+    }
+    const int rr = radius * 4 / 5;
+    Ellipse(dc, cx - rr, cy - rr, cx + rr + 1, cy + rr + 1);
+    SelectObject(dc, old_brush);
+    SelectObject(dc, old_pen);
+    DeleteObject(pen);
+    const int dot = std::max(1, radius / 4);
+    HBRUSH db = CreateSolidBrush(RGB(color.r, color.g, color.b));
+    HGDIOBJ odb = SelectObject(dc, db);
+    HGDIOBJ odp = SelectObject(dc, GetStockObject(NULL_PEN));
+    Ellipse(dc, cx - dot, cy - dot, cx + dot + 1, cy + dot + 1);
+    SelectObject(dc, odp);
+    SelectObject(dc, odb);
+    DeleteObject(db);
+}
+
+void draw_gdi_dotted(HDC dc, int x0, int x1, int y) {
+    for (int x = x0; x < x1; x += mscaled(5)) {
+        fill_solid(dc, x, y, std::max(1, mscaled(1)), std::max(1, mscaled(1)),
+                   RGB(kRedLine.r, kRedLine.g, kRedLine.b));
+    }
+}
+
 void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row_offset_y) {
     refresh_accent();
     create_fonts();
@@ -879,8 +1065,10 @@ void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row
     {
         const bool connected = frame.has_local && frame.pid > 0;
         std::wstring status = connected ? L"CONNECTED" : L"DISCONNECTED";
-        if (frame.fps > 0) status += L" // " + std::to_wstring(frame.fps) + L" fps";
-        if (frame.ping >= 0) status += L" // " + std::to_wstring(frame.ping) + L" ms";
+        status += frame.fps > 0 ? L" // " + std::to_wstring(frame.fps) + L" fps"
+                                : L" // N/A fps";
+        status += frame.ping > 0 ? L" // " + std::to_wstring(frame.ping) + L" ms"
+                                 : L" // ping N/A";
         SelectObject(dc, g_font_header);
         SIZE st_sz{};
         GetTextExtentPoint32W(dc, status.c_str(), static_cast<int>(status.size()), &st_sz);
@@ -976,20 +1164,9 @@ void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row
             SelectObject(dc, g_font_small);
             SetTextColor(dc, active ? RGB(kWhite.r, kWhite.g, kWhite.b)
                                     : RGB(255, 59, 59));
-            RECT lab{tr.left + mscaled(36), tr.top,
-                     tr.right - (cfg::section_collapse.load() ? mscaled(18) : mscaled(4)),
-                     tr.bottom};
+            RECT lab{tr.left + mscaled(36), tr.top, tr.right - mscaled(4), tr.bottom};
             DrawTextW(dc, widen(tabs[i].label).c_str(), -1, &lab,
                       DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-            if (cfg::section_collapse.load()) {
-                const bool col = active && cfg::section_collapsed[i].load();
-                const wchar_t* arrow = col ? L"\x25B6" : L"\x25BC";
-                SelectObject(dc, g_font_tiny);
-                SetTextColor(dc, active ? RGB(kRedBright.r, kRedBright.g, kRedBright.b)
-                                        : RGB(180, 60, 60));
-                RECT ar{tr.right - mscaled(18), tr.top, tr.right - mscaled(5), tr.bottom};
-                DrawTextW(dc, arrow, -1, &ar, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-            }
             if (hover) frame_glow(dc, tr, 1);
         }
     }
@@ -1031,16 +1208,29 @@ void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row
         IntersectClipRect(dc, sv.left + 2, sv.top + 2, sv.right - 2, sv.bottom - 2);
         const auto items = cfg::menu_items();
         const int scroll = static_cast<int>(std::lround(g.settings_scroll));
-        if (layout.collapsed || layout.row_items.empty()) {
+        if (layout.rows.empty()) {
             SelectObject(dc, g_font_small);
             SetTextColor(dc, RGB(kFooter.r, kFooter.g, kFooter.b));
-            const wchar_t* msg = layout.collapsed
-                                     ? L"// section collapsed - click the section tab to expand"
-                                     : L"// no settings match your search";
+            const wchar_t* msg = g.search_query.empty()
+                                     ? L"// no settings on this tab"
+                                     : L"// no groups match your search";
             RECT mr{sv.left + mscaled(24), sv.top + mscaled(22),
                     sv.right - mscaled(12), sv.top + mscaled(52)};
             DrawTextW(dc, msg, -1, &mr, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
         }
+
+        // Soft card background for expanded groups (grows with animation).
+        for (const RECT& block : layout.group_blocks) {
+            RECT b = block;
+            b.top -= scroll;
+            b.bottom -= scroll;
+            if (b.bottom < sv.top || b.top > sv.bottom) continue;
+            fill_round_rect(dc, b, mscaled(5), RGB(6, 3, 5), RGB(kRedLine.r, kRedLine.g, kRedLine.b));
+            fill_solid(dc, b.left, b.top + mscaled(3), std::max(1, mscaled(2)),
+                       std::max(0, static_cast<int>(b.bottom - b.top) - mscaled(6)),
+                       RGB(kRedLine.r, kRedLine.g, kRedLine.b));
+        }
+
         for (std::size_t i = 0; i < layout.rows.size(); ++i) {
             RECT row = layout.rows[i];
             row.top -= scroll;
@@ -1049,23 +1239,93 @@ void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row
             const int idx = layout.row_items[i];
             if (idx < 0 || idx >= static_cast<int>(items.size())) continue;
             const cfg::MenuItem& item = items[static_cast<std::size_t>(idx)];
-            const bool dimmed = cfg::item_is_dimmed(item);
-            if (item.kind == cfg::ItemKind::Header) {
+            const bool is_group_header =
+                i < layout.row_header.size() && layout.row_header[i] != 0;
+            const bool hover = static_cast<int>(i) == g.hover_row;
+            if (is_group_header) {
+                const int gid = i < layout.row_group.size()
+                                    ? layout.row_group[i]
+                                    : std::clamp(item.group_index, 0, cfg::kMaxMenuGroups - 1);
+                const double ease = gid >= 0 && gid < static_cast<int>(layout.group_ease.size())
+                                        ? layout.group_ease[static_cast<std::size_t>(gid)]
+                                        : 0.0;
+                const bool open = ease > 0.02;
+                const bool toggle_on =
+                    item.group_toggle != nullptr && item.group_toggle->load();
+                const double ghover =
+                    gid >= 0 && gid < static_cast<int>(g.group_gear_hover.size())
+                        ? g.group_gear_hover[static_cast<std::size_t>(gid)]
+                        : 0.0;
+                const bool gear_hovered = g.hover_gear_group == gid;
+                fill_round_rect(dc, row, mscaled(5),
+                                open ? RGB(22, 8, 12) : (hover ? RGB(20, 8, 11) : RGB(13, 8, 10)),
+                                open ? RGB(kRed.r, kRed.g, kRed.b)
+                                     : RGB(kRedLine.r, kRedLine.g, kRedLine.b));
+                if (open || hover || gear_hovered) frame_glow(dc, row, open ? 2 : 1);
+                if (ease > 0.01) {
+                    fill_solid(dc, row.left, row.top + mscaled(5), std::max(1, mscaled(3)),
+                               (row.bottom - row.top) - mscaled(10),
+                               RGB(kRed.r, kRed.g, kRed.b));
+                }
+                // Function toggle.
+                RECT sw{row.left + mscaled(10), (row.top + row.bottom) / 2 - mscaled(9),
+                        row.left + mscaled(46), (row.top + row.bottom) / 2 + mscaled(9)};
+                draw_gdi_switch(dc, sw, toggle_on);
+                // Title + dotted leader + gear.
                 SelectObject(dc, g_font_header);
-                SetTextColor(dc, RGB(kRedBright.r, kRedBright.g, kRedBright.b));
-                RECT hrc{row.left + mscaled(8), row.top, row.right, row.bottom};
-                DrawTextW(dc, widen(item.label).c_str(), -1, &hrc,
-                          DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-                fill_solid(dc, row.left, row.bottom - 2, row.right - row.left, 1, kRedLine);
+                const Rgb title_col =
+                    open ? kRedBright
+                         : ((item.group_toggle != nullptr && !toggle_on) ? Rgb{196, 132, 136}
+                                                                        : kWhite);
+                SetTextColor(dc, RGB(title_col.r, title_col.g, title_col.b));
+                const RECT gear = group_gear_rect(layout, row);
+                RECT tr{row.left + mscaled(56), row.top, gear.left - mscaled(6), row.bottom};
+                const std::wstring wtitle = widen(item.label);
+                DrawTextW(dc, wtitle.c_str(), -1, &tr,
+                          DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
+                SIZE tsz{};
+                GetTextExtentPoint32W(dc, wtitle.c_str(), static_cast<int>(wtitle.size()), &tsz);
+                const int title_w = std::min<int>(tsz.cx, std::max(0, static_cast<int>(tr.right - tr.left)));
+                draw_gdi_dotted(dc, row.left + mscaled(56) + title_w + mscaled(8),
+                                gear.left - mscaled(6), (row.top + row.bottom) / 2);
+                const double rotation = ease_out_cubic(ease) * 1.5707963267948966;
+                const Rgb gear_col = gear_hovered ? Rgb{255, 104, 118}
+                                                  : (open ? kRedBright : Rgb{179, 58, 58});
+                const double glow = (open ? 0.55 * ease : 0.0) + ghover * 0.65;
+                const int gcx = (gear.left + gear.right) / 2;
+                const int gcy = (gear.top + gear.bottom) / 2;
+                draw_gdi_gear(dc, gcx, gcy, std::max(4, mscaled(7)), rotation, gear_col, glow);
                 continue;
             }
-            const bool hover = static_cast<int>(i) == g.hover_row;
+
+            const int clip_top = i < layout.row_clip_top.size()
+                                     ? layout.row_clip_top[i] - scroll
+                                     : row.top;
+            const int clip_bottom = i < layout.row_clip_bottom.size()
+                                        ? layout.row_clip_bottom[i] - scroll
+                                        : row.bottom;
+            const int vis_top = std::max<int>(sv.top + 2, clip_top);
+            const int vis_bottom = std::min<int>(sv.bottom - 2, clip_bottom);
+            if (vis_bottom <= vis_top) continue;
+            const int row_saved = SaveDC(dc);
+            IntersectClipRect(dc, sv.left + 2, vis_top, sv.right - 2, vis_bottom);
+
+            const bool dimmed =
+                (i < layout.row_dimmed.size() && layout.row_dimmed[i] != 0) ||
+                cfg::item_is_dimmed(item);
+            const COLORREF accent = dimmed ? RGB(104, 43, 47) : RGB(kRed.r, kRed.g, kRed.b);
+            const COLORREF accent_bright =
+                dimmed ? RGB(136, 62, 66) : RGB(kRedBright.r, kRedBright.g, kRedBright.b);
+            const COLORREF primary_text =
+                dimmed ? RGB(124, 78, 80) : RGB(kWhite.r, kWhite.g, kWhite.b);
+            const COLORREF secondary_text =
+                dimmed ? RGB(104, 62, 64) : RGB(196, 160, 160);
             const bool on = cfg::row_is_active(item);
             if (hover || on) {
                 fill_solid(dc, row.left, row.top, row.right - row.left, row.bottom - row.top,
                            hover ? RGB(42, 8, 8) : RGB(26, 6, 6));
                 fill_solid(dc, row.left, row.top, mscaled(2), row.bottom - row.top,
-                           on ? RGB(kRed.r, kRed.g, kRed.b) : RGB(kRedLine.r, kRedLine.g, kRedLine.b));
+                           on ? accent : RGB(kRedLine.r, kRedLine.g, kRedLine.b));
             }
             const bool slider = cfg::row_is_slider(item);
             if (slider) {
@@ -1075,12 +1335,10 @@ void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row
                 const int track_w = std::max(mscaled(14), row_w - label_gap - mscaled(74));
                 const int ty = (row.top + row.bottom) / 2;
                 SelectObject(dc, g_font_small);
-                SetTextColor(dc, dimmed ? RGB(115, 55, 55)
-                                        : RGB(kWhite.r, kWhite.g, kWhite.b));
+                SetTextColor(dc, secondary_text);
                 RECT lr{row.left + mscaled(10), row.top, track_x - mscaled(4), row.bottom};
                 DrawTextW(dc, widen(item.label).c_str(), -1, &lr,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
-                // 8 px tall track with neon ring + glow knob.
                 const int th = mscaled(4);
                 RECT track{track_x, ty - th, track_x + track_w, ty + th};
                 fill_round_rect(dc, track, th, RGB(28, 14, 16), RGB(40, 18, 20));
@@ -1088,10 +1346,7 @@ void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row
                 const int fill_w = std::max(th * 2, static_cast<int>(track_w * fill));
                 if (fill > 0.001) {
                     RECT fill_r{track_x, ty - th, track_x + fill_w, ty + th};
-                    fill_round_rect(dc, fill_r, th,
-                                    dimmed ? RGB(90, 26, 26) : RGB(kRed.r, kRed.g, kRed.b),
-                                    dimmed ? RGB(110, 34, 34)
-                                           : RGB(kRedBright.r, kRedBright.g, kRedBright.b));
+                    fill_round_rect(dc, fill_r, th, accent, accent_bright);
                 }
                 const int kx = track_x + static_cast<int>(track_w * fill);
                 const int kr = mscaled(6);
@@ -1109,14 +1364,12 @@ void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row
                     glow_disc(kr + mscaled(3), RGB(80, 12, 12));
                 }
                 glow_disc(kr, dimmed ? RGB(110, 34, 34)
-                                     : (hover ? RGB(kRedBright.r, kRedBright.g, kRedBright.b)
-                                              : RGB(kRed.r, kRed.g, kRed.b)));
+                                     : (hover ? accent_bright : accent));
                 glow_disc(mscaled(2), dimmed ? RGB(150, 80, 80) : RGB(255, 224, 228));
                 SelectObject(dc, old_pen);
                 SelectObject(dc, old_brush);
                 SelectObject(dc, g_font_header);
-                SetTextColor(dc, dimmed ? RGB(118, 54, 54)
-                                        : RGB(kRedBright.r, kRedBright.g, kRedBright.b));
+                SetTextColor(dc, accent_bright);
                 RECT orr{row.right - mscaled(72), row.top, row.right - mscaled(6), row.bottom};
                 DrawTextW(dc, widen(cfg::item_option_text(item)).c_str(), -1, &orr,
                           DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
@@ -1127,9 +1380,9 @@ void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row
                     const int s = mscaled(13);
                     RECT cb{cb_x, cb_y - s / 2, cb_x + s, cb_y - s / 2 + s};
                     if (on) {
-                        frame_glow(dc, cb, 2);
-                        HBRUSH b = CreateSolidBrush(RGB(kRed.r, kRed.g, kRed.b));
-                        HPEN p = CreatePen(PS_SOLID, 1, RGB(kRedBright.r, kRedBright.g, kRedBright.b));
+                        if (!dimmed) frame_glow(dc, cb, 2);
+                        HBRUSH b = CreateSolidBrush(accent);
+                        HPEN p = CreatePen(PS_SOLID, 1, accent_bright);
                         HGDIOBJ ob = SelectObject(dc, b);
                         HGDIOBJ op = SelectObject(dc, p);
                         RoundRect(dc, cb.left, cb.top, cb.right, cb.bottom, mscaled(5), mscaled(5));
@@ -1146,12 +1399,11 @@ void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row
                         DeleteObject(check);
                     } else {
                         fill_round_rect(dc, cb, mscaled(3), RGB(16, 8, 10),
-                                        hover ? RGB(255, 90, 90) : RGB(140, 52, 52));
+                                        (hover && !dimmed) ? RGB(255, 90, 90) : RGB(140, 52, 52));
                     }
                 } else {
                     SelectObject(dc, g_font_bold);
-                    SetTextColor(dc, on ? RGB(kRedBright.r, kRedBright.g, kRedBright.b)
-                                        : RGB(200, 70, 70));
+                    SetTextColor(dc, on ? accent_bright : RGB(200, 70, 70));
                     RECT cr{row.left + mscaled(10), row.top, row.left + mscaled(46), row.bottom};
                     DrawTextW(dc, widen(cfg::item_check_text(item)).c_str(), -1, &cr,
                               DT_LEFT | DT_VCENTER | DT_SINGLELINE);
@@ -1165,20 +1417,19 @@ void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row
                     }
                 }
                 SelectObject(dc, g_font_small);
-                SetTextColor(dc, dimmed ? RGB(115, 55, 55)
-                                        : (on ? RGB(kWhite.r, kWhite.g, kWhite.b)
-                                              : RGB(196, 160, 160)));
+                SetTextColor(dc, dimmed ? secondary_text : (on ? primary_text : secondary_text));
                 RECT lr{row.left + mscaled(46), row.top, row.right - mscaled(64), row.bottom};
                 DrawTextW(dc, widen(label).c_str(), -1, &lr,
                           DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS);
                 if (item.kind == cfg::ItemKind::Choice) {
                     SelectObject(dc, g_font_header);
-                    SetTextColor(dc, RGB(kRedBright.r, kRedBright.g, kRedBright.b));
+                    SetTextColor(dc, accent_bright);
                     RECT orr{row.right - mscaled(86), row.top, row.right - mscaled(6), row.bottom};
                     DrawTextW(dc, widen(cfg::item_option_text(item)).c_str(), -1, &orr,
                               DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
                 }
             }
+            RestoreDC(dc, row_saved);
         }
         RestoreDC(dc, saved);
         if (layout.max_scroll > 0.01) {
@@ -1620,7 +1871,7 @@ void draw_overlay_canvas(Canvas& canvas, const OverlayFrame& frame) {
     if (cfg::esp_crosshair.load()) draw_crosshair(canvas, sw, sh);
 
     // Compact watermark plate (brand + fps/ping/time/version/speed).
-    if (cfg::watermark.load()) {
+    if (cfg::show_watermark_now(g.menu_open)) {
         const int plate_h = scaled(36);
         std::string brand_utf8 = cfg::watermark_text();
         if (brand_utf8.empty()) brand_utf8 = "x3d://cs2";
@@ -1630,9 +1881,11 @@ void draw_overlay_canvas(Canvas& canvas, const OverlayFrame& frame) {
             if (!line.empty()) line += L" // ";
             line += text;
         };
-        if (cfg::show_fps.load()) part(std::to_wstring(frame.fps) + L" fps");
+        if (cfg::show_fps.load()) {
+            part(frame.fps > 0 ? std::to_wstring(frame.fps) + L" fps" : L"N/A fps");
+        }
         if (cfg::watermark_ping.load()) {
-            part(frame.ping >= 0 ? std::to_wstring(frame.ping) + L" ms" : L"-- ms");
+            part(frame.ping > 0 ? std::to_wstring(frame.ping) + L" ms" : L"N/A ping");
         }
         if (cfg::watermark_time.load()) {
             const std::time_t now_t = std::time(nullptr);
@@ -1832,19 +2085,14 @@ void resize_menu_window() {
 
 void select_menu_tab(int tab) {
     if (tab < 0 || tab >= cfg::kTabCount) return;
-    if (cfg::active_tab.load() == tab) {
-        if (cfg::section_collapse.load()) {
-            cfg::section_collapsed[tab].store(!cfg::section_collapsed[tab].load());
-            g.settings_scroll = 0.0;
-            g.hover_row = -1;
-            if (g.menu_wnd) InvalidateRect(g.menu_wnd, nullptr, FALSE);
-        }
-        return;
-    }
+    if (cfg::active_tab.load() == tab) return;
     cfg::active_tab.store(tab);
     g.settings_scroll = 0.0;
     g.hover_row = -1;
+    g.hover_gear_group = -1;
     g.hover_tab = tab;
+    g.search_query.clear();
+    g.editing_search = false;
     if (g.menu_wnd) InvalidateRect(g.menu_wnd, nullptr, FALSE);
 }
 
@@ -1855,6 +2103,162 @@ void focus_menu_window(HWND hwnd) {
     const bool attached = fg != 0 && fg != cur && AttachThreadInput(cur, fg, TRUE) != 0;
     SetFocus(hwnd);
     if (attached) AttachThreadInput(cur, fg, FALSE);
+    g.editing_focus_menu = true;
+}
+
+// ---------------------------------------------------------------------------
+// Windows input blocking while the menu is open
+// ---------------------------------------------------------------------------
+bool menu_input_buttons_released() {
+    static const int kKeys[] = {VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1,
+                                VK_XBUTTON2, VK_ESCAPE, VK_INSERT, VK_END};
+    for (int key : kKeys) {
+        if ((GetAsyncKeyState(key) & 0x8000) != 0) return false;
+    }
+    return true;
+}
+
+static bool is_blocked_game_input_message(UINT msg) {
+    switch (msg) {
+        case WM_KEYDOWN:
+        case WM_KEYUP:
+        case WM_CHAR:
+        case WM_SYSKEYDOWN:
+        case WM_SYSKEYUP:
+        case WM_SYSCHAR:
+        case WM_MOUSEMOVE:
+        case WM_LBUTTONDOWN:
+        case WM_LBUTTONUP:
+        case WM_LBUTTONDBLCLK:
+        case WM_RBUTTONDOWN:
+        case WM_RBUTTONUP:
+        case WM_RBUTTONDBLCLK:
+        case WM_MBUTTONDOWN:
+        case WM_MBUTTONUP:
+        case WM_MBUTTONDBLCLK:
+        case WM_XBUTTONDOWN:
+        case WM_XBUTTONUP:
+        case WM_XBUTTONDBLCLK:
+        case WM_MOUSEWHEEL:
+        case WM_MOUSEHWHEEL:
+        case WM_INPUT:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static LRESULT CALLBACK x3d_getmsg_hook(int code, WPARAM wParam, LPARAM lParam) {
+    if (code == HC_ACTION && wParam == PM_REMOVE && g.input_blocked.load()) {
+        MSG* msg = reinterpret_cast<MSG*>(lParam);
+        if (msg != nullptr && msg->hwnd != nullptr && g.game_wnd != nullptr &&
+            (msg->hwnd == g.game_wnd || IsChild(g.game_wnd, msg->hwnd)) &&
+            is_blocked_game_input_message(msg->message)) {
+            msg->message = WM_NULL;
+            msg->wParam = 0;
+            msg->lParam = 0;
+        }
+    }
+    return CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+static LRESULT CALLBACK x3d_mouse_ll_hook(int code, WPARAM wParam, LPARAM lParam) {
+    if (code == HC_ACTION && g.input_blocked.load()) {
+        if (g.dragging || g.resizing || g.slider_row >= 0 ||
+            (g.menu_wnd && GetCapture() == g.menu_wnd)) {
+            return CallNextHookEx(nullptr, code, wParam, lParam);
+        }
+        const MSLLHOOKSTRUCT* info = reinterpret_cast<const MSLLHOOKSTRUCT*>(lParam);
+        bool over_menu = false;
+        if (info != nullptr && g.menu_wnd && IsWindow(g.menu_wnd)) {
+            RECT wr{};
+            GetWindowRect(g.menu_wnd, &wr);
+            over_menu = PtInRect(&wr, info->pt) != FALSE;
+        }
+        if (!over_menu) return 1; // swallow mouse input outside the menu
+    }
+    return CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+static LRESULT CALLBACK x3d_keyboard_ll_hook(int code, WPARAM wParam, LPARAM lParam) {
+    if (code == HC_ACTION && g.input_blocked.load() && !g.editing_focus_menu) {
+        return 1; // swallow keyboard input while the menu owns the cursor
+    }
+    return CallNextHookEx(nullptr, code, wParam, lParam);
+}
+
+void install_input_hooks() {
+    if (g.hooks_installed) return;
+    g.input_blocked.store(true);
+    DWORD pid = 0;
+    DWORD tid = 0;
+    if (g.game_wnd && IsWindow(g.game_wnd)) {
+        tid = GetWindowThreadProcessId(g.game_wnd, &pid);
+    }
+    if (tid != 0 && pid == GetCurrentProcessId()) {
+        HMODULE self = nullptr;
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                                   GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               reinterpret_cast<LPCWSTR>(&x3d_getmsg_hook), &self)) {
+            g.input_hook = SetWindowsHookExW(WH_GETMESSAGE, x3d_getmsg_hook, self, tid);
+        }
+    }
+    if (g.input_hook == nullptr) {
+        HMODULE self = GetModuleHandleW(nullptr);
+        g.mouse_ll_hook = SetWindowsHookExW(WH_MOUSE_LL, x3d_mouse_ll_hook, self, 0);
+        g.keyboard_ll_hook =
+            SetWindowsHookExW(WH_KEYBOARD_LL, x3d_keyboard_ll_hook, self, 0);
+    }
+    g.hooks_installed = (g.input_hook != nullptr || g.mouse_ll_hook != nullptr ||
+                         g.keyboard_ll_hook != nullptr);
+}
+
+void uninstall_input_hooks() {
+    g.input_blocked.store(false);
+    if (g.input_hook) {
+        UnhookWindowsHookEx(g.input_hook);
+        g.input_hook = nullptr;
+    }
+    if (g.mouse_ll_hook) {
+        UnhookWindowsHookEx(g.mouse_ll_hook);
+        g.mouse_ll_hook = nullptr;
+    }
+    if (g.keyboard_ll_hook) {
+        UnhookWindowsHookEx(g.keyboard_ll_hook);
+        g.keyboard_ll_hook = nullptr;
+    }
+    if (g.menu_wnd && GetCapture() == g.menu_wnd) ReleaseCapture();
+    g.hooks_installed = false;
+    g.editing_focus_menu = false;
+}
+
+void update_input_hooks() {
+    if (g.menu_open) {
+        if (!g.hooks_installed) install_input_hooks();
+        g.input_blocked.store(true);
+    } else if (g.hooks_installed) {
+        if (!g.dragging && !g.resizing && g.slider_row < 0 && menu_input_buttons_released()) {
+            uninstall_input_hooks();
+        }
+    }
+}
+
+void update_group_animations(double dt) {
+    const double dt_c = std::clamp(dt, 0.0, 0.1);
+    const int groups = std::min(cfg::menu_group_count(), cfg::kMaxMenuGroups);
+    const double gspeed = cfg::animation_speed();
+    const double expand_step = dt_c * gspeed / 0.20;
+    const double gear_step = dt_c * gspeed / 0.12;
+    for (int i = 0; i < groups; ++i) {
+        double& ex = g.group_expand[static_cast<std::size_t>(i)];
+        const double target = cfg::group_open[i].load() ? 1.0 : 0.0;
+        if (ex < target) ex = std::min(target, ex + expand_step);
+        if (ex > target) ex = std::max(target, ex - expand_step);
+        double& gh = g.group_gear_hover[static_cast<std::size_t>(i)];
+        const double gtarget = g.hover_gear_group == i ? 1.0 : 0.0;
+        if (gh < gtarget) gh = std::min(gtarget, gh + gear_step);
+        if (gh > gtarget) gh = std::max(gtarget, gh - gear_step);
+    }
 }
 
 bool handle_action_row(const std::string& label) {
@@ -1898,7 +2302,8 @@ void finish_text_edit(HWND hwnd) {
     g.editing_row = -1;
     g.editing_tab = -1;
     cfg::push_event("watermark text updated");
-    if (g.game_wnd && IsWindow(g.game_wnd)) SetFocus(g.game_wnd);
+    g.editing_focus_menu = false;
+    if (g.game_wnd && IsWindow(g.game_wnd) && !g.menu_open) SetFocus(g.game_wnd);
     if (hwnd) InvalidateRect(hwnd, nullptr, FALSE);
 }
 
@@ -1919,7 +2324,8 @@ void begin_text_edit(HWND hwnd, int item_index) {
 void end_search_edit(HWND hwnd) {
     if (!g.editing_search) return;
     g.editing_search = false;
-    if (g.game_wnd && IsWindow(g.game_wnd)) SetFocus(g.game_wnd);
+    g.editing_focus_menu = false;
+    if (g.game_wnd && IsWindow(g.game_wnd) && !g.menu_open) SetFocus(g.game_wnd);
     if (hwnd) InvalidateRect(hwnd, nullptr, FALSE);
 }
 
@@ -1934,6 +2340,7 @@ void set_menu_open(bool open) {
     if (g.menu_open == open) return;
     g.menu_open = open;
     if (open) {
+        install_input_hooks();
         RECT area{};
         if (!game_client_rect(area)) area = g.client_rect;
         if (area.right - area.left <= 0 || area.bottom - area.top <= 0) {
@@ -1965,12 +2372,13 @@ void set_menu_open(bool open) {
         InvalidateRect(g.menu_wnd, nullptr, FALSE);
     } else {
         finish_text_edit(nullptr);
-        g.editing_search = false;
+        end_search_edit(nullptr);
+        g.editing_focus_menu = false;
         g.dragging = false;
         g.resizing = false;
         g.slider_row = -1;
         g.slider_item = -1;
-        if (GetCapture() == g.menu_wnd) ReleaseCapture();
+        g.slider_group = -1;
         ShowWindow(g.menu_wnd, SW_HIDE);
         if (g.cursor_visible) {
             while (ShowCursor(FALSE) >= 0) {}
@@ -1979,6 +2387,8 @@ void set_menu_open(bool open) {
         if (g.game_wnd && IsWindow(g.game_wnd)) {
             SetForegroundWindow(g.game_wnd);
         }
+        // Hooks stay active until mouse buttons/ESC are released (see
+        // update_input_hooks in overlay_thread), then input returns to CS2.
     }
 }
 
@@ -2100,22 +2510,21 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         }
         case WM_MOUSEMOVE: {
             POINT pt{GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
-            if (g.slider_row >= 0) {
+            if (g.slider_row >= 0 && g.slider_item >= 0) {
                 const MenuLayout layout = compute_layout();
-                if (g.slider_row < static_cast<int>(layout.rows.size())) {
+                const int srow = find_menu_row_for(layout, g.slider_group, g.slider_item);
+                if (srow >= 0) {
                     int track_x = 0;
                     int track_w = 0;
-                    menu_slider_geometry(layout, static_cast<std::size_t>(g.slider_row),
-                                         track_x, track_w);
+                    menu_slider_geometry(layout, static_cast<std::size_t>(srow), track_x,
+                                         track_w);
                     const int before_scale = cfg::menu_scale_percent();
                     const int before_font = cfg::font_size.load();
-                    if (g.slider_item >= 0) {
-                        std::vector<cfg::MenuItem> items = cfg::menu_items();
-                        if (g.slider_item < static_cast<int>(items.size())) {
-                            cfg::set_item_fraction(
-                                items[static_cast<std::size_t>(g.slider_item)],
-                                static_cast<double>(pt.x - track_x) / track_w);
-                        }
+                    std::vector<cfg::MenuItem> items = cfg::menu_items();
+                    if (g.slider_item < static_cast<int>(items.size())) {
+                        cfg::set_item_fraction(
+                            items[static_cast<std::size_t>(g.slider_item)],
+                            static_cast<double>(pt.x - track_x) / track_w);
                     }
                     if (cfg::menu_scale_percent() != before_scale) {
                         apply_menu_scale(cfg::menu_scale_index.load());
@@ -2196,15 +2605,28 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             const bool hover_search = PtInRect(&layout.search, pt) != FALSE;
             const int tab = hit_menu_tab_rects(layout, pt);
             const int row = (tab >= 0 || hover_search) ? -1 : hit_menu_row(layout, pt);
+            int hover_gear_group = -1;
+            if (row >= 0 && row < static_cast<int>(layout.row_header.size()) &&
+                layout.row_header[static_cast<std::size_t>(row)]) {
+                RECT hrow = layout.rows[static_cast<std::size_t>(row)];
+                const int scroll = static_cast<int>(std::lround(g.settings_scroll));
+                hrow.top -= scroll;
+                hrow.bottom -= scroll;
+                const RECT gear = group_gear_rect(layout, hrow);
+                if (PtInRect(&gear, pt)) {
+                    hover_gear_group = layout.row_group[static_cast<std::size_t>(row)];
+                }
+            }
             if (hover_close != g.hover_close || hover_panic != g.hover_panic ||
                 hover_search != g.hover_search || tab != g.hover_tab || row != g.hover_row ||
-                zone != g.hover_zone) {
+                zone != g.hover_zone || hover_gear_group != g.hover_gear_group) {
                 g.hover_close = hover_close;
                 g.hover_panic = hover_panic;
                 g.hover_search = hover_search;
                 g.hover_tab = tab;
                 g.hover_row = row;
                 g.hover_zone = zone;
+                g.hover_gear_group = hover_gear_group;
                 InvalidateRect(hwnd, nullptr, FALSE);
             }
             set_zone_cursor(zone);
@@ -2270,7 +2692,37 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 const int item_index = layout.row_items[static_cast<std::size_t>(row)];
                 if (item_index < 0 || item_index >= static_cast<int>(items.size())) return 0;
                 const cfg::MenuItem& item = items[static_cast<std::size_t>(item_index)];
-                if (item.kind == cfg::ItemKind::Header) return 0;
+                const bool is_header =
+                    row < static_cast<int>(layout.row_header.size()) &&
+                    layout.row_header[static_cast<std::size_t>(row)] != 0;
+                if (is_header) {
+                    const int gid = layout.row_group[static_cast<std::size_t>(row)];
+                    RECT hrow = layout.rows[static_cast<std::size_t>(row)];
+                    const int scroll = static_cast<int>(std::lround(g.settings_scroll));
+                    hrow.top -= scroll;
+                    hrow.bottom -= scroll;
+                    const RECT toggle = group_toggle_rect(layout, hrow);
+                    if (PtInRect(&toggle, pt) && item.group_toggle != nullptr) {
+                        item.group_toggle->store(!item.group_toggle->load());
+                    } else {
+                        const bool opening = !cfg::group_open[gid].load();
+                        if (opening && cfg::section_collapse.load()) {
+                            for (const cfg::TabGroupRef& tref :
+                                 cfg::tab_groups(cfg::current_tab())) {
+                                if (tref.header_index < 0 ||
+                                    tref.header_index >= static_cast<int>(items.size())) {
+                                    continue;
+                                }
+                                const int ogid =
+                                    items[static_cast<std::size_t>(tref.header_index)].group_index;
+                                if (ogid >= 0 && ogid != gid) cfg::group_open[ogid].store(false);
+                            }
+                        }
+                        cfg::group_open[gid].store(opening);
+                    }
+                    InvalidateRect(hwnd, nullptr, FALSE);
+                    return 0;
+                }
                 if (item.kind == cfg::ItemKind::Action) {
                     handle_action_row(item.label ? item.label : "");
                     InvalidateRect(hwnd, nullptr, FALSE);
@@ -2290,6 +2742,7 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                     g.slider_row = row;
                     g.slider_tab = cfg::current_tab();
                     g.slider_item = item_index;
+                    g.slider_group = layout.row_group[static_cast<std::size_t>(row)];
                     SetCapture(hwnd);
                     InvalidateRect(hwnd, nullptr, FALSE);
                 } else {
@@ -2314,6 +2767,7 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 g.resizing = false;
                 g.slider_row = -1;
                 g.slider_item = -1;
+                g.slider_group = -1;
                 ReleaseCapture();
             }
             return 0;
@@ -2376,6 +2830,7 @@ LRESULT CALLBACK menu_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             g.resizing = false;
             g.slider_row = -1;
             g.slider_item = -1;
+            g.slider_group = -1;
             return 0;
         case WM_CLOSE:
             set_menu_open(false);
@@ -2485,6 +2940,9 @@ bool create_overlay_windows() {
 }
 void overlay_thread() {
     init_gdi();
+    for (int i = 0; i < std::min(cfg::menu_group_count(), cfg::kMaxMenuGroups); ++i) {
+        g.group_expand[static_cast<std::size_t>(i)] = cfg::group_open[i].load() ? 1.0 : 0.0;
+    }
     if (!create_overlay_windows()) {
         if (g.ready) SetEvent(g.ready);
         release_gdi();
@@ -2628,8 +3086,7 @@ void overlay_thread() {
     auto last_render = std::chrono::steady_clock::now();
     auto last_menu_paint = last_render;
     auto last_clip = last_render;
-    auto last_fps_frame = last_render;
-    double fps_ema = 0.0;
+    auto last_anim = last_render;
     OverlayFrame last_frame;
     bool last_menu_open = g.menu_open;
 
@@ -2638,6 +3095,11 @@ void overlay_thread() {
     bool prev_end = false;
     while (g.running.load() && !cfg::panic.load()) {
         sync_game_rect();
+        const auto loop_now = std::chrono::steady_clock::now();
+        const double anim_dt = std::chrono::duration<double>(loop_now - last_anim).count();
+        last_anim = loop_now;
+        update_group_animations(anim_dt);
+        update_input_hooks();
 
         // Global hotkeys: INSERT toggles the menu, ESC closes it. Suppressed
         // while typing in the search field or the watermark text editor.
@@ -2665,14 +3127,36 @@ void overlay_thread() {
             }
             if (enter_down && !prev_enter && g.hover_row >= 0) {
                 const MenuLayout layout = compute_layout();
-                if (g.hover_row < static_cast<int>(layout.row_items.size())) {
-                    const int item_index =
-                        layout.row_items[static_cast<std::size_t>(g.hover_row)];
+                const int row = g.hover_row;
+                if (row < static_cast<int>(layout.row_items.size())) {
+                    const int item_index = layout.row_items[static_cast<std::size_t>(row)];
                     std::vector<cfg::MenuItem> items = cfg::menu_items();
                     if (item_index >= 0 && item_index < static_cast<int>(items.size())) {
                         const cfg::MenuItem& item =
                             items[static_cast<std::size_t>(item_index)];
-                        if (item.kind == cfg::ItemKind::Action) {
+                        const bool is_header =
+                            row < static_cast<int>(layout.row_header.size()) &&
+                            layout.row_header[static_cast<std::size_t>(row)] != 0;
+                        if (is_header) {
+                            const int gid = layout.row_group[static_cast<std::size_t>(row)];
+                            const bool opening = !cfg::group_open[gid].load();
+                            if (opening && cfg::section_collapse.load()) {
+                                for (const cfg::TabGroupRef& tref :
+                                     cfg::tab_groups(cfg::current_tab())) {
+                                    if (tref.header_index < 0 ||
+                                        tref.header_index >= static_cast<int>(items.size())) {
+                                        continue;
+                                    }
+                                    const int ogid =
+                                        items[static_cast<std::size_t>(tref.header_index)]
+                                            .group_index;
+                                    if (ogid >= 0 && ogid != gid) {
+                                        cfg::group_open[ogid].store(false);
+                                    }
+                                }
+                            }
+                            cfg::group_open[gid].store(opening);
+                        } else if (item.kind == cfg::ItemKind::Action) {
                             handle_action_row(item.label ? item.label : "");
                         } else if (item.kind == cfg::ItemKind::Text) {
                             begin_text_edit(g.menu_wnd, item_index);
@@ -2721,17 +3205,11 @@ void overlay_thread() {
                 std::lock_guard<std::mutex> lock(g.mutex);
                 frame = g.frame;
             }
-            // Smoothed presentation-rate meter (real frame intervals).
-            const double frame_dt =
-                std::chrono::duration<double>(now - last_fps_frame).count();
-            last_fps_frame = now;
-            if (frame_dt > 0.0005) {
-                const double instant = std::min(1000.0, 1.0 / frame_dt);
-                fps_ema = fps_ema <= 0.0 ? instant : fps_ema * 0.9 + instant * 0.1;
-            }
-            frame.fps = frame.game_fps >= 0.0f
+            // Real CS2 FPS only (CGlobalVarsBase frame counter); when the game
+            // value is unavailable fps stays -1 and HUD shows N/A.
+            frame.fps = frame.game_fps > 0.0f
                             ? static_cast<int>(std::lround(frame.game_fps))
-                            : static_cast<int>(std::lround(fps_ema));
+                            : -1;
             last_frame = frame;
 
             if (dib && dib_bits && memdc && screen && fb_w > 0 && fb_h > 0) {
@@ -2783,6 +3261,9 @@ void overlay_thread() {
         std::this_thread::sleep_for(std::chrono::milliseconds(8));
     }
 
+    uninstall_input_hooks();
+    g.input_blocked.store(false);
+    if (g.menu_wnd && GetCapture() == g.menu_wnd) ReleaseCapture();
     if (g.cursor_visible) {
         while (ShowCursor(FALSE) >= 0) {}
         g.cursor_visible = false;

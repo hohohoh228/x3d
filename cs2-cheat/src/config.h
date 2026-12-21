@@ -10,7 +10,7 @@
 
 namespace cfg {
 
-inline constexpr const char* kVersion = "v0.7.1";
+inline constexpr const char* kVersion = "v0.8.0";
 
 // ---------------------------------------------------------------------------
 // Runtime settings toggled from the in-game overlay menu. Atomic because the
@@ -101,6 +101,7 @@ inline std::atomic<bool> watermark_ping{true};
 inline std::atomic<bool> watermark_speed{true};
 inline std::atomic<bool> watermark_time{true};
 inline std::atomic<bool> watermark_version{false};
+inline std::atomic<bool> watermark_only_menu{true}; // hide watermark while menu closed
 inline std::atomic<bool> show_active_features{true};
 inline std::atomic<bool> show_fps{true};
 inline std::atomic<bool> skin_changer{false}; // placeholder, no skin logic yet
@@ -197,8 +198,13 @@ enum MenuTab : int {
 };
 
 inline std::atomic<int> active_tab{0};
+// Legacy per-tab collapse flags (kept for config compatibility).
 inline std::atomic<bool> section_collapsed[kTabCount] = {
     false, false, false, false, false, false, false, false, false};
+
+// Collapsible settings groups inside each tab (default: collapsed).
+inline constexpr int kMaxMenuGroups = 32;
+inline std::atomic<bool> group_open[kMaxMenuGroups] = {};
 
 struct MenuTabInfo {
     const char* label;
@@ -299,6 +305,10 @@ struct MenuItem {
     int max_value;              // Range
     int step;                   // Range
     const char* unit;           // Range suffix
+    // Group metadata (used by collapsible group headers inside tabs).
+    std::atomic<bool>* group_toggle = nullptr;
+    int group_index = -1;
+    bool is_group_header = false;
 };
 
 inline MenuItem toggle_item(int tab, const char* label, std::atomic<bool>* value) {
@@ -346,114 +356,185 @@ inline const char* const* esp_color_options() { static const char* const o[] = {
 inline const char* const* rgb_color_options() { static const char* const o[] = {"RED", "PINK", "ORANGE", "WHITE", "CYAN", "YELLOW"}; return o; }
 
 inline std::vector<MenuItem> menu_items() {
-    return {
-        header_item(0, "// ESP BOX"),
-        toggle_item(0, "ESP", &esp_enabled),
-        toggle_item(0, "BOXES", &esp_boxes),
-        choice_item(0, "BOX STYLE", &box_style_index, box_style_options(), 4),
-        range_item(0, "BOX THICKNESS", &box_thickness_px, 1, 5, 1, " px"),
-        range_item(0, "BOX RADIUS", &box_radius_px, 0, 12, 1, " px"),
-        range_item(0, "BOX FILL", &box_fill_pct, 0, 50, 2, "%"),
-        choice_item(0, "BOX COLOR", &box_color_index, esp_color_options(), 6),
-        range_item(0, "BOX OPACITY", &box_opacity_pct, 10, 100, 10, "%"),
-        toggle_item(0, "OUTLINE", &box_outline),
-        toggle_item(0, "CORNER ACCENTS", &esp_accents),
-        toggle_item(0, "HEAD MARKER", &esp_head_marker),
-        toggle_item(0, "THICK FRAMES", &esp_thick),
-        header_item(0, "// GLOW"),
-        toggle_item(0, "GLOW", &glow_enabled),
-        range_item(0, "GLOW INTENSITY", &glow_intensity_pct, 0, 100, 10, "%"),
-        range_item(0, "GLOW LAYERS", &glow_layers_count, 4, 16, 2, ""),
-        range_item(0, "GLOW SPREAD", &glow_spread_px, 0, 12, 1, " px"),
-        range_item(0, "GLOW PULSE", &glow_pulse_pct, 0, 100, 10, "%"),
-        toggle_item(0, "GLOW GRADIENT", &glow_gradient),
-        toggle_item(0, "SCANLINES", &esp_scanlines),
-        header_item(0, "// HEALTH & ARMOR"),
-        toggle_item(0, "HEALTH BAR", &esp_health),
-        choice_item(0, "HEALTH POSITION", &health_position_index, bar_pos_options(), 4),
-        range_item(0, "HEALTH WIDTH", &health_width_px, 2, 12, 1, " px"),
-        toggle_item(0, "HEALTH NUMBER", &health_show_number),
-        choice_item(0, "HEALTH COLOR", &health_color_mode_index, onoff_color_options(), 2),
-        toggle_item(0, "HEALTH GRADIENT", &health_gradient),
-        choice_item(0, "STATIC HP COLOR", &health_color_index, esp_color_options(), 6),
-        range_item(0, "HEALTH OPACITY", &health_opacity_pct, 10, 100, 10, "%"),
-        toggle_item(0, "ARMOR BAR", &armor_enabled),
-        range_item(0, "ARMOR WIDTH", &armor_width_px, 2, 12, 1, " px"),
-        toggle_item(0, "ARMOR NUMBER", &armor_show_number),
-        range_item(0, "ARMOR OPACITY", &armor_opacity_pct, 10, 100, 10, "%"),
-        header_item(0, "// PLAYER INFO"),
-        toggle_item(0, "NAMES", &names_enabled),
-        range_item(0, "NAME SIZE", &name_font_px, 9, 22, 1, " px"),
-        choice_item(0, "NAME COLOR", &name_color_index, esp_color_options(), 6),
-        range_item(0, "NAME OPACITY", &name_opacity_pct, 10, 100, 10, "%"),
-        toggle_item(0, "WEAPONS", &weapons_enabled),
-        choice_item(0, "WEAPON COLOR", &weapon_color_index, esp_color_options(), 6),
-        range_item(0, "WEAPON OPACITY", &weapon_opacity_pct, 10, 100, 10, "%"),
-        toggle_item(0, "DISTANCE", &esp_distance),
-        choice_item(0, "DISTANCE UNIT", &distance_format_index, distance_unit_options(), 2),
-        choice_item(0, "DISTANCE COLOR", &distance_color_index, esp_color_options(), 6),
-        range_item(0, "DISTANCE OPACITY", &distance_opacity_pct, 10, 100, 10, "%"),
-        header_item(0, "// SKELETON & SNAPLINE"),
-        toggle_item(0, "SKELETON", &skeleton_enabled),
-        toggle_item(0, "SKELETON JOINTS", &skeleton_joints),
-        range_item(0, "SKELETON WIDTH", &skeleton_thickness_px, 1, 5, 1, " px"),
-        choice_item(0, "SKELETON COLOR", &skeleton_color_index, esp_color_options(), 6),
-        range_item(0, "SKELETON OPACITY", &skeleton_opacity_pct, 10, 100, 10, "%"),
-        toggle_item(0, "HEAD CIRCLE", &head_circle_enabled),
-        range_item(0, "HEAD RADIUS", &head_radius_px, 4, 20, 1, " px"),
-        range_item(0, "HEAD THICKNESS", &head_thickness_px, 1, 5, 1, " px"),
-        choice_item(0, "HEAD COLOR", &head_color_index, esp_color_options(), 6),
-        range_item(0, "HEAD OPACITY", &head_opacity_pct, 10, 100, 10, "%"),
-        toggle_item(0, "SNAPLINES", &esp_snaplines),
-        choice_item(0, "SNAPLINE FROM", &snapline_origin_index, snapline_origin_options(), 2),
-        choice_item(0, "SNAPLINE COLOR", &snapline_color_index, esp_color_options(), 6),
-        range_item(0, "SNAPLINE OPACITY", &snapline_opacity_pct, 10, 100, 10, "%"),
-        header_item(0, "// EXTRAS"),
-        toggle_item(0, "OFF-SCREEN ARROWS", &arrows_enabled),
-        toggle_item(0, "ARROW DISTANCE", &arrows_show_distance),
-        range_item(0, "ARROW SIZE", &arrows_size_px, 6, 30, 2, " px"),
-        choice_item(0, "ARROW COLOR", &arrow_color_index, esp_color_options(), 6),
-        range_item(0, "ARROW OPACITY", &arrows_opacity_pct, 10, 100, 10, "%"),
-        toggle_item(0, "VIEW DIRECTION", &view_direction_enabled),
-        range_item(0, "VIEW LENGTH", &view_length, 30, 250, 10, " u"),
-        choice_item(0, "VIEW COLOR", &view_color_index, esp_color_options(), 6),
-        range_item(0, "VIEW OPACITY", &view_opacity_pct, 10, 100, 10, "%"),
-        header_item(0, "// FILTERS & MISC"),
-        toggle_item(0, "TEAM CHECK", &team_check),
-        toggle_item(0, "VISIBLE CHECK", &visible_check),
-        toggle_item(0, "DORMANT CHECK", &dormant_check),
-        toggle_item(0, "DEAD CHECK", &dead_check),
-        range_item(0, "MAX DISTANCE", &max_distance_m, 50, 1000, 50, " m"),
-        toggle_item(0, "STREAM PROOF", &stream_proof),
-        range_item(0, "FADE SPEED", &fade_ms, 50, 1000, 50, " ms"),
-        range_item(0, "ANIM SPEED", &anim_speed_pct, 50, 200, 25, "%"),
-        toggle_item(0, "WATERMARK", &watermark),
-        toggle_item(0, "FPS COUNTER", &show_fps),
-        // VISUAL
+    std::vector<MenuItem> items;
+    int gid = 0;
+    auto add_group = [&](int tab, const char* title, std::atomic<bool>* toggle,
+                         std::initializer_list<MenuItem> group_items) {
+        MenuItem header = header_item(tab, title);
+        header.is_group_header = true;
+        header.group_toggle = toggle;
+        header.group_index = gid;
+        items.push_back(header);
+        for (MenuItem item : group_items) {
+            item.group_index = gid;
+            items.push_back(item);
+        }
+        ++gid;
+    };
+
+    // -----------------------------------------------------------------------
+    // ESP tab: compact collapsible groups instead of one long flat sheet.
+    // -----------------------------------------------------------------------
+    add_group(kTabEsp, "// ESP BOX", &esp_boxes, {
+        toggle_item(kTabEsp, "ESP", &esp_enabled),
+        toggle_item(kTabEsp, "BOXES", &esp_boxes),
+        choice_item(kTabEsp, "BOX STYLE", &box_style_index, box_style_options(), 4),
+        range_item(kTabEsp, "BOX THICKNESS", &box_thickness_px, 1, 5, 1, " px"),
+        range_item(kTabEsp, "BOX RADIUS", &box_radius_px, 0, 12, 1, " px"),
+        range_item(kTabEsp, "BOX FILL", &box_fill_pct, 0, 50, 2, "%"),
+        choice_item(kTabEsp, "BOX COLOR", &box_color_index, esp_color_options(), 6),
+        range_item(kTabEsp, "BOX OPACITY", &box_opacity_pct, 10, 100, 10, "%"),
+        toggle_item(kTabEsp, "OUTLINE", &box_outline),
+        toggle_item(kTabEsp, "CORNER ACCENTS", &esp_accents),
+        toggle_item(kTabEsp, "HEAD MARKER", &esp_head_marker),
+        toggle_item(kTabEsp, "THICK FRAMES", &esp_thick),
+    });
+    add_group(kTabEsp, "// GLOW", &glow_enabled, {
+        toggle_item(kTabEsp, "GLOW", &glow_enabled),
+        range_item(kTabEsp, "GLOW INTENSITY", &glow_intensity_pct, 0, 100, 10, "%"),
+        range_item(kTabEsp, "GLOW LAYERS", &glow_layers_count, 4, 16, 2, ""),
+        range_item(kTabEsp, "GLOW SPREAD", &glow_spread_px, 0, 12, 1, " px"),
+        range_item(kTabEsp, "GLOW PULSE", &glow_pulse_pct, 0, 100, 10, "%"),
+        toggle_item(kTabEsp, "GLOW GRADIENT", &glow_gradient),
+        toggle_item(kTabEsp, "SCANLINES", &esp_scanlines),
+    });
+    add_group(kTabEsp, "// HEALTH", &esp_health, {
+        toggle_item(kTabEsp, "HEALTH BAR", &esp_health),
+        choice_item(kTabEsp, "HEALTH POSITION", &health_position_index, bar_pos_options(), 4),
+        range_item(kTabEsp, "HEALTH WIDTH", &health_width_px, 2, 12, 1, " px"),
+        toggle_item(kTabEsp, "HEALTH NUMBER", &health_show_number),
+        choice_item(kTabEsp, "HEALTH COLOR", &health_color_mode_index, onoff_color_options(), 2),
+        toggle_item(kTabEsp, "HEALTH GRADIENT", &health_gradient),
+        choice_item(kTabEsp, "STATIC HP COLOR", &health_color_index, esp_color_options(), 6),
+        range_item(kTabEsp, "HEALTH OPACITY", &health_opacity_pct, 10, 100, 10, "%"),
+    });
+    add_group(kTabEsp, "// ARMOR", &armor_enabled, {
+        toggle_item(kTabEsp, "ARMOR BAR", &armor_enabled),
+        range_item(kTabEsp, "ARMOR WIDTH", &armor_width_px, 2, 12, 1, " px"),
+        toggle_item(kTabEsp, "ARMOR NUMBER", &armor_show_number),
+        range_item(kTabEsp, "ARMOR OPACITY", &armor_opacity_pct, 10, 100, 10, "%"),
+    });
+    add_group(kTabEsp, "// NAME", &names_enabled, {
+        toggle_item(kTabEsp, "NAMES", &names_enabled),
+        range_item(kTabEsp, "NAME SIZE", &name_font_px, 9, 22, 1, " px"),
+        choice_item(kTabEsp, "NAME COLOR", &name_color_index, esp_color_options(), 6),
+        range_item(kTabEsp, "NAME OPACITY", &name_opacity_pct, 10, 100, 10, "%"),
+    });
+    add_group(kTabEsp, "// WEAPON", &weapons_enabled, {
+        toggle_item(kTabEsp, "WEAPONS", &weapons_enabled),
+        choice_item(kTabEsp, "WEAPON COLOR", &weapon_color_index, esp_color_options(), 6),
+        range_item(kTabEsp, "WEAPON OPACITY", &weapon_opacity_pct, 10, 100, 10, "%"),
+    });
+    add_group(kTabEsp, "// DISTANCE", &esp_distance, {
+        toggle_item(kTabEsp, "DISTANCE", &esp_distance),
+        choice_item(kTabEsp, "DISTANCE UNIT", &distance_format_index, distance_unit_options(), 2),
+        choice_item(kTabEsp, "DISTANCE COLOR", &distance_color_index, esp_color_options(), 6),
+        range_item(kTabEsp, "DISTANCE OPACITY", &distance_opacity_pct, 10, 100, 10, "%"),
+    });
+    add_group(kTabEsp, "// SKELETON", &skeleton_enabled, {
+        toggle_item(kTabEsp, "SKELETON", &skeleton_enabled),
+        toggle_item(kTabEsp, "SKELETON JOINTS", &skeleton_joints),
+        range_item(kTabEsp, "SKELETON WIDTH", &skeleton_thickness_px, 1, 5, 1, " px"),
+        choice_item(kTabEsp, "SKELETON COLOR", &skeleton_color_index, esp_color_options(), 6),
+        range_item(kTabEsp, "SKELETON OPACITY", &skeleton_opacity_pct, 10, 100, 10, "%"),
+    });
+    add_group(kTabEsp, "// HEAD CIRCLE", &head_circle_enabled, {
+        toggle_item(kTabEsp, "HEAD CIRCLE", &head_circle_enabled),
+        range_item(kTabEsp, "HEAD RADIUS", &head_radius_px, 4, 20, 1, " px"),
+        range_item(kTabEsp, "HEAD THICKNESS", &head_thickness_px, 1, 5, 1, " px"),
+        choice_item(kTabEsp, "HEAD COLOR", &head_color_index, esp_color_options(), 6),
+        range_item(kTabEsp, "HEAD OPACITY", &head_opacity_pct, 10, 100, 10, "%"),
+    });
+    add_group(kTabEsp, "// SNAPLINES", &esp_snaplines, {
+        toggle_item(kTabEsp, "SNAPLINES", &esp_snaplines),
+        choice_item(kTabEsp, "SNAPLINE FROM", &snapline_origin_index, snapline_origin_options(), 2),
+        choice_item(kTabEsp, "SNAPLINE COLOR", &snapline_color_index, esp_color_options(), 6),
+        range_item(kTabEsp, "SNAPLINE OPACITY", &snapline_opacity_pct, 10, 100, 10, "%"),
+    });
+    add_group(kTabEsp, "// ARROWS & VIEW", &arrows_enabled, {
+        toggle_item(kTabEsp, "OFF-SCREEN ARROWS", &arrows_enabled),
+        toggle_item(kTabEsp, "ARROW DISTANCE", &arrows_show_distance),
+        range_item(kTabEsp, "ARROW SIZE", &arrows_size_px, 6, 30, 2, " px"),
+        choice_item(kTabEsp, "ARROW COLOR", &arrow_color_index, esp_color_options(), 6),
+        range_item(kTabEsp, "ARROW OPACITY", &arrows_opacity_pct, 10, 100, 10, "%"),
+        toggle_item(kTabEsp, "VIEW DIRECTION", &view_direction_enabled),
+        range_item(kTabEsp, "VIEW LENGTH", &view_length, 30, 250, 10, " u"),
+        choice_item(kTabEsp, "VIEW COLOR", &view_color_index, esp_color_options(), 6),
+        range_item(kTabEsp, "VIEW OPACITY", &view_opacity_pct, 10, 100, 10, "%"),
+    });
+    add_group(kTabEsp, "// FILTERS", &team_check, {
+        toggle_item(kTabEsp, "TEAM CHECK", &team_check),
+        toggle_item(kTabEsp, "VISIBLE CHECK", &visible_check),
+        toggle_item(kTabEsp, "DORMANT CHECK", &dormant_check),
+        toggle_item(kTabEsp, "DEAD CHECK", &dead_check),
+        range_item(kTabEsp, "MAX DISTANCE", &max_distance_m, 50, 1000, 50, " m"),
+        toggle_item(kTabEsp, "STREAM PROOF", &stream_proof),
+        range_item(kTabEsp, "FADE SPEED", &fade_ms, 50, 1000, 50, " ms"),
+        range_item(kTabEsp, "ANIM SPEED", &anim_speed_pct, 50, 200, 25, "%"),
+        toggle_item(kTabEsp, "WATERMARK", &watermark),
+        toggle_item(kTabEsp, "FPS COUNTER", &show_fps),
+    });
+
+    // -----------------------------------------------------------------------
+    // VISUAL
+    // -----------------------------------------------------------------------
+    add_group(kTabVisual, "// VISUAL // PLAYERS", &esp_enabled, {
         toggle_item(kTabVisual, "ESP", &esp_enabled),
         toggle_item(kTabVisual, "BOXES", &esp_boxes),
         toggle_item(kTabVisual, "TEAMMATES", &esp_teammates),
-        toggle_item(kTabVisual, "CORNER ACCENTS", &esp_accents),
-        toggle_item(kTabVisual, "HEAD MARKER", &esp_head_marker),
+        toggle_item(kTabVisual, "VISIBLE CHECK", &visible_check),
+    });
+    add_group(kTabVisual, "// VISUAL // SKELETON", &skeleton_enabled, {
         toggle_item(kTabVisual, "SKELETON", &skeleton_enabled),
         toggle_item(kTabVisual, "SKELETON JOINTS", &skeleton_joints),
         toggle_item(kTabVisual, "ARMOR BARS", &armor_enabled),
+    });
+    add_group(kTabVisual, "// VISUAL // MARKERS", &names_enabled, {
+        toggle_item(kTabVisual, "CORNER ACCENTS", &esp_accents),
+        toggle_item(kTabVisual, "HEAD MARKER", &esp_head_marker),
         toggle_item(kTabVisual, "NAMES", &names_enabled),
         toggle_item(kTabVisual, "WEAPONS", &weapons_enabled),
+    });
+    add_group(kTabVisual, "// VISUAL // EXTRAS", &arrows_enabled, {
         toggle_item(kTabVisual, "OFF-SCREEN ARROWS", &arrows_enabled),
         toggle_item(kTabVisual, "VIEW DIRECTION", &view_direction_enabled),
-        toggle_item(kTabVisual, "VISIBLE CHECK", &visible_check),
-        // MOVEMENT
+    });
+
+    // -----------------------------------------------------------------------
+    // MOVEMENT
+    // -----------------------------------------------------------------------
+    add_group(kTabMovement, "// MOVEMENT // INPUT", &key_panel, {
         toggle_item(kTabMovement, "KEY PANEL", &key_panel),
         toggle_item(kTabMovement, "SPEEDOMETER", &speedometer),
-        // COMBAT
+    });
+
+    // -----------------------------------------------------------------------
+    // COMBAT
+    // -----------------------------------------------------------------------
+    add_group(kTabCombat, "// COMBAT // HEALTH", &esp_health, {
         toggle_item(kTabCombat, "HEALTH BARS", &esp_health),
+    });
+    add_group(kTabCombat, "// COMBAT // DISTANCE", &esp_distance, {
         toggle_item(kTabCombat, "DISTANCE", &esp_distance),
+    });
+    add_group(kTabCombat, "// COMBAT // CROSSHAIR", &esp_crosshair, {
         toggle_item(kTabCombat, "CROSSHAIR", &esp_crosshair),
-        // RAGE
+    });
+
+    // -----------------------------------------------------------------------
+    // RAGE
+    // -----------------------------------------------------------------------
+    add_group(kTabRage, "// RAGE // SNAPLINES", &esp_snaplines, {
         toggle_item(kTabRage, "SNAPLINES", &esp_snaplines),
+    });
+    add_group(kTabRage, "// RAGE // THICK FRAMES", &esp_thick, {
         toggle_item(kTabRage, "THICK FRAMES", &esp_thick),
-        // HUD
+    });
+
+    // -----------------------------------------------------------------------
+    // HUD
+    // -----------------------------------------------------------------------
+    add_group(kTabHud, "// HUD // OVERLAY", &watermark, {
         slider_item(kTabHud, "MENU SCALE", &menu_scale_index, menu_scale_options(), 5),
         toggle_item(kTabHud, "WATERMARK", &watermark),
         choice_item(kTabHud, "WM POSITION", &watermark_pos, watermark_pos_options(), 4),
@@ -462,39 +543,94 @@ inline std::vector<MenuItem> menu_items() {
         toggle_item(kTabHud, "WM SPEED", &watermark_speed),
         toggle_item(kTabHud, "WM TIME", &watermark_time),
         toggle_item(kTabHud, "WM VERSION", &watermark_version),
+        toggle_item(kTabHud, "WM ONLY IN MENU", &watermark_only_menu),
         toggle_item(kTabHud, "FPS COUNTER", &show_fps),
         toggle_item(kTabHud, "ACTIVE FEATURES", &show_active_features),
         toggle_item(kTabHud, "KEYBIND HUD", &show_keybinds),
         range_item(kTabHud, "BG OPACITY", &bg_opacity, 5, 100, 5, "%"),
-        // SKINS
+    });
+
+    // -----------------------------------------------------------------------
+    // SKINS
+    // -----------------------------------------------------------------------
+    add_group(kTabSkins, "// SKINS // CHANGER", &skin_changer, {
         toggle_item(kTabSkins, "SKIN CHANGER", &skin_changer),
-        // CUSTOM
+    });
+
+    // -----------------------------------------------------------------------
+    // CUSTOM
+    // -----------------------------------------------------------------------
+    add_group(kTabCustom, "// CUSTOM // THEME", &vignette, {
         choice_item(kTabCustom, "ACCENT COLOR", &accent_index, accent_options(), 5),
         range_item(kTabCustom, "GLOW INTENSITY", &glow_intensity, 0, 100, 5, "%"),
-        toggle_item(kTabCustom, "SCANLINES", &menu_scanlines),
-        range_item(kTabCustom, "SCANLINE LEVEL", &scanline_intensity, 0, 100, 10, "%"),
         toggle_item(kTabCustom, "VIGNETTE", &vignette),
         range_item(kTabCustom, "BORDER THICKNESS", &border_thickness, 1, 4, 1, " px"),
         range_item(kTabCustom, "CORNER RADIUS", &corner_radius, 0, 20, 2, " px"),
         range_item(kTabCustom, "FONT SIZE", &font_size, 10, 22, 1, " px"),
         range_item(kTabCustom, "ANIMATION SPEED", &anim_speed, 50, 200, 25, "%"),
+        toggle_item(kTabCustom, "BLUR BACKGROUND", &blur_background),
+    });
+    add_group(kTabCustom, "// CUSTOM // CRT & TEXT", &menu_scanlines, {
+        toggle_item(kTabCustom, "SCANLINES", &menu_scanlines),
+        range_item(kTabCustom, "SCANLINE LEVEL", &scanline_intensity, 0, 100, 10, "%"),
+        toggle_item(kTabCustom, "TERMINAL CURSOR", &terminal_cursor),
         text_item(kTabCustom, "WATERMARK TEXT"),
         choice_item(kTabCustom, "WATERMARK COLOR", &watermark_color_index,
                     watermark_color_options(), 5),
+    });
+    add_group(kTabCustom, "// CUSTOM // INTERFACE", &show_keybinds, {
         toggle_item(kTabCustom, "SHOW KEYBINDS", &show_keybinds),
-        toggle_item(kTabCustom, "TERMINAL CURSOR", &terminal_cursor),
         toggle_item(kTabCustom, "SECTION COLLAPSE", &section_collapse),
-        toggle_item(kTabCustom, "BLUR BACKGROUND", &blur_background),
-        // MISC
-        header_item(kTabMisc, "// PRESETS"),
+    });
+
+    // -----------------------------------------------------------------------
+    // MISC
+    // -----------------------------------------------------------------------
+    add_group(kTabMisc, "// MISC // PRESETS & OVERLAY", &menu_shadow, {
         action_item(kTabMisc, "PRESET // LEGIT"),
         action_item(kTabMisc, "PRESET // RAGE"),
         action_item(kTabMisc, "PRESET // HVH"),
         action_item(kTabMisc, "RESET // DEFAULTS"),
-        header_item(kTabMisc, "// OVERLAY"),
         toggle_item(kTabMisc, "PANEL SHADOW", &menu_shadow),
         action_item(kTabMisc, "PANIC // UNLOAD"),
-    };
+    });
+
+    return items;
+}
+
+struct TabGroupRef {
+    int header_index = -1;
+    std::vector<int> items;
+};
+
+// Groups of the selected tab, referencing indices in menu_items().
+inline std::vector<TabGroupRef> tab_groups(int tab) {
+    std::vector<TabGroupRef> groups;
+    const std::vector<MenuItem> items = menu_items();
+    TabGroupRef* current = nullptr;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const MenuItem& item = items[i];
+        if (item.tab != tab) continue;
+        if (item.kind == ItemKind::Header && item.is_group_header) {
+            groups.push_back(TabGroupRef{static_cast<int>(i), {}});
+            current = &groups.back();
+        } else if (current != nullptr) {
+            current->items.push_back(static_cast<int>(i));
+        }
+    }
+    return groups;
+}
+
+inline int menu_group_count() {
+    int count = 0;
+    for (const MenuItem& item : menu_items()) {
+        if (item.kind == ItemKind::Header && item.is_group_header) ++count;
+    }
+    return count;
+}
+
+inline bool show_watermark_now(bool menu_open) {
+    return watermark.load() && (!watermark_only_menu.load() || menu_open);
 }
 
 inline int max_tab_rows() {
