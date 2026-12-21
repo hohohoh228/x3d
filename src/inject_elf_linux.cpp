@@ -107,7 +107,7 @@ bool find_library_base(const std::vector<MapRegion>& regions, const char* prefix
         const std::uintptr_t candidate = region.start - region.offset;
         if (!found || candidate < best) {
             best = candidate;
-            file_path = region.path;
+            file_path = region.resolved_path.empty() ? region.path : region.resolved_path;
             found = true;
         }
     }
