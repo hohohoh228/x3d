@@ -166,35 +166,15 @@ InjectResult run_inject() {
     result.pid = target.pid;
     result.add(" OK ", LogKind::Ok,
                "target: " + target.comm + " (pid " + std::to_string(target.pid) + ")");
+    // Linux: never inject code into the CS2 process (ptrace + dlopen shellcode
+    // crashed CS2). Always run the external helper process, which attaches via
+    // /proc/<pid>/mem + process_vm_readv/writev and draws the overlay in its
+    // own X11 process. This works for both native Linux CS2 and Proton/Wine.
     if (target.wine_like) {
         result.add(" .. ", LogKind::Info, "proton/wine target: memory via /proc");
     }
-
-    // Native Linux CS2: perform a real in-process injection by dlopen'ing
-    // cs2-cheat.so inside the running game with ptrace. The cheat then runs
-    // inside the CS2 process and the overlay is embedded into its window.
-    if (!target.wine_like) {
-        const std::string library = updater::cheat_library_path();
-        if (!library.empty() && ::access(library.c_str(), R_OK) == 0) {
-            result.add(" .. ", LogKind::Info, "injecting cs2-cheat.so into cs2 via dlopen");
-            std::string inject_error;
-            if (inject_shared_library_linux(target.pid, library, inject_error)) {
-                result.mode = "ELF";
-                result.add(" OK ", LogKind::Ok, "cs2-cheat.so loaded inside cs2");
-                result.ok = true;
-                return result;
-            }
-            result.add(" !! ", LogKind::Warn,
-                       "native dlopen inject failed: " + inject_error);
-            result.add(" .. ", LogKind::Info, "falling back to helper process");
-        } else {
-            result.add(" .. ", LogKind::Info,
-                       "cs2-cheat.so missing; falling back to helper process");
-        }
-    } else {
-        result.add(" .. ", LogKind::Info,
-                   "proton/wine: helper attaches to game and embeds into its window");
-    }
+    result.add(" .. ", LogKind::Info,
+               "external helper mode (no code injection into cs2)");
 
     const std::string cheat = updater::cheat_binary_path();
     if (cheat.empty() || ::access(cheat.c_str(), X_OK) != 0) {

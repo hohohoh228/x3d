@@ -1,6 +1,6 @@
 {
-  "version": "v0.9.7",
-  "cheat_version": "v0.9.7",
+  "version": "v0.9.8",
+  "cheat_version": "v0.9.8",
   "windows_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.exe",
   "windows_dll_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.dll",
   "linux_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat",
@@ -9,5 +9,5 @@
   "linux_app_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d-linux",
   "windows_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.ico",
   "linux_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.png",
-  "notes": "v0.9.7: version bump for release/update test. x3d v0.9.6+ reads main/release/version.json and releases/latest/download/version.json and auto-updates cheat files (cs2-cheat, cs2-cheat.so/.dll, cheat_version.txt) when cheat_version differs. Linux library constructor start_cheat() re-enabled."
+  "notes": "v0.9.8: Linux in-process injection (ptrace + dlopen shellcode) removed because it crashed CS2. x3d now always uses the external helper process (cs2-cheat --pid), reading /proc/<pid>/mem + process_vm_readv/writev and drawing the X11 overlay in its own process. Kernel driver injection is intentionally NOT used. Requires kernel.yama.ptrace_scope=0 or CAP_SYS_PTRACE for /proc/pid/mem access. Manifest dual-read and cheat-only auto-update from v0.9.6 preserved."
 }
