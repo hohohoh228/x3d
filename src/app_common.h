@@ -25,8 +25,8 @@ namespace x3d {
 
 constexpr int kWindowW = 600;
 constexpr int kWindowH = 452;
-constexpr const char* kVersion = "v0.6.8";
-constexpr const char* kCheatVersion = "v0.6.8";
+constexpr const char* kVersion = "v0.6.9";
+constexpr const char* kCheatVersion = "v0.6.9";
 
 enum class Op { None, Inject, Update };
 
