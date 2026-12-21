@@ -10,7 +10,7 @@
 
 namespace cfg {
 
-inline constexpr const char* kVersion = "v0.9.0";
+inline constexpr const char* kVersion = "v0.9.1";
 
 // ---------------------------------------------------------------------------
 // Runtime settings toggled from the in-game overlay menu. Atomic because the
@@ -659,6 +659,18 @@ inline constexpr int kUiTabCount = 6;
 inline constexpr int kMaxUiCards = 32;
 inline std::atomic<bool> ui_card_open[kMaxUiCards] = {};
 
+// Accordion: at most one expanded feature at a time.
+inline void toggle_ui_card(int card_index) {
+    if (card_index < 0 || card_index >= kMaxUiCards) return;
+    const bool opening = !ui_card_open[card_index].load();
+    if (opening) {
+        for (int i = 0; i < kMaxUiCards; ++i) {
+            if (i != card_index) ui_card_open[i].store(false);
+        }
+    }
+    ui_card_open[card_index].store(opening);
+}
+
 inline const MenuTabInfo* ui_tabs() {
     static const MenuTabInfo tabs[kUiTabCount] = {
         {"VISION", "01"},
@@ -702,6 +714,63 @@ inline std::vector<UiCard> ui_cards() {
     };
 
     // [01] VISION
+    add(0, "skeleton_reveal", "SKELETON", "Render enemy bone rigs through walls in real time.",
+        &skeleton_enabled, 1, "0.3ms", nullptr, {
+            toggle_item(0, "SKELETON JOINTS", &skeleton_joints),
+            range_item(0, "SKELETON WIDTH", &skeleton_thickness_px, 1, 5, 1, " px"),
+            choice_item(0, "SKELETON COLOR", &skeleton_color_index, esp_color_options(), 6),
+            range_item(0, "SKELETON OPACITY", &skeleton_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "names", "NAMES", "Show player names centred above each box.",
+        &names_enabled, 1, "0.1ms", nullptr, {
+            range_item(0, "NAME SIZE", &name_font_px, 9, 22, 1, " px"),
+            choice_item(0, "NAME COLOR", &name_color_index, esp_color_options(), 6),
+            range_item(0, "NAME OPACITY", &name_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "distance", "DISTANCE", "Show distance to each player below the box.",
+        &esp_distance, 1, "0.1ms", nullptr, {
+            choice_item(0, "DISTANCE UNIT", &distance_format_index, distance_unit_options(), 2),
+            choice_item(0, "DISTANCE COLOR", &distance_color_index, esp_color_options(), 6),
+            range_item(0, "DISTANCE OPACITY", &distance_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "head_circle", "HEAD_CIRCLE", "Mark the enemy head with a neon circle.",
+        &head_circle_enabled, 1, "0.1ms", nullptr, {
+            range_item(0, "HEAD RADIUS", &head_radius_px, 4, 20, 1, " px"),
+            range_item(0, "HEAD THICKNESS", &head_thickness_px, 1, 5, 1, " px"),
+            choice_item(0, "HEAD COLOR", &head_color_index, esp_color_options(), 6),
+            range_item(0, "HEAD OPACITY", &head_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "health_bar", "HEALTH_BAR", "Draw a horizontal health bar under each enemy box.",
+        &esp_health, 1, "0.1ms", nullptr, {
+            choice_item(0, "HEALTH POSITION", &health_position_index, bar_pos_options(), 4),
+            range_item(0, "HEALTH WIDTH", &health_width_px, 2, 12, 1, " px"),
+            toggle_item(0, "HEALTH NUMBER", &health_show_number),
+            choice_item(0, "HEALTH COLOR", &health_color_mode_index, onoff_color_options(), 2),
+            toggle_item(0, "HEALTH GRADIENT", &health_gradient),
+            choice_item(0, "STATIC HP COLOR", &health_color_index, esp_color_options(), 6),
+            range_item(0, "HEALTH OPACITY", &health_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "weapons", "WEAPONS", "Print the active weapon name under each player.",
+        &weapons_enabled, 1, "0.1ms", nullptr, {
+            choice_item(0, "WEAPON COLOR", &weapon_color_index, esp_color_options(), 6),
+            range_item(0, "WEAPON OPACITY", &weapon_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "armor_bar", "ARMOR_BAR", "Draw an armor bar beside the health bar.",
+        &armor_enabled, 1, "0.1ms", nullptr, {
+            range_item(0, "ARMOR WIDTH", &armor_width_px, 2, 12, 1, " px"),
+            toggle_item(0, "ARMOR NUMBER", &armor_show_number),
+            range_item(0, "ARMOR OPACITY", &armor_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "glow_trace", "GLOW", "Tint enemy silhouettes with a soft neon rim glow.",
+        &glow_enabled, 1, "0.2ms", nullptr, {
+            toggle_item(0, "GLOW", &glow_enabled),
+            range_item(0, "GLOW INTENSITY", &glow_intensity_pct, 0, 100, 10, "%"),
+            range_item(0, "GLOW LAYERS", &glow_layers_count, 4, 16, 2, ""),
+            range_item(0, "GLOW SPREAD", &glow_spread_px, 0, 12, 1, " px"),
+            range_item(0, "GLOW PULSE", &glow_pulse_pct, 0, 100, 10, "%"),
+            toggle_item(0, "GLOW GRADIENT", &glow_gradient),
+            toggle_item(0, "SCANLINES", &esp_scanlines),
+        });
     add(0, "box_esp", "BOX_ESP", "Draw a tight hitbox box around enemy players.",
         &esp_boxes, 2, "0.4ms", nullptr, {
             toggle_item(0, "ESP MASTER", &esp_enabled),
@@ -716,63 +785,6 @@ inline std::vector<UiCard> ui_cards() {
             toggle_item(0, "CORNER ACCENTS", &esp_accents),
             toggle_item(0, "HEAD MARKER", &esp_head_marker),
             toggle_item(0, "THICK FRAMES", &esp_thick),
-        });
-    add(0, "glow_trace", "GLOW_TRACE", "Tint enemy silhouettes with a soft neon rim glow.",
-        &glow_enabled, 1, "0.2ms", nullptr, {
-            toggle_item(0, "GLOW", &glow_enabled),
-            range_item(0, "GLOW INTENSITY", &glow_intensity_pct, 0, 100, 10, "%"),
-            range_item(0, "GLOW LAYERS", &glow_layers_count, 4, 16, 2, ""),
-            range_item(0, "GLOW SPREAD", &glow_spread_px, 0, 12, 1, " px"),
-            range_item(0, "GLOW PULSE", &glow_pulse_pct, 0, 100, 10, "%"),
-            toggle_item(0, "GLOW GRADIENT", &glow_gradient),
-            toggle_item(0, "SCANLINES", &esp_scanlines),
-        });
-    add(0, "skeleton_reveal", "SKELETON", "Render enemy bone rigs through walls in real time.",
-        &skeleton_enabled, 1, "0.3ms", nullptr, {
-            toggle_item(0, "SKELETON JOINTS", &skeleton_joints),
-            range_item(0, "SKELETON WIDTH", &skeleton_thickness_px, 1, 5, 1, " px"),
-            choice_item(0, "SKELETON COLOR", &skeleton_color_index, esp_color_options(), 6),
-            range_item(0, "SKELETON OPACITY", &skeleton_opacity_pct, 10, 100, 10, "%"),
-        });
-    add(0, "health_bar", "HEALTH_BAR", "Draw a horizontal health bar under each enemy box.",
-        &esp_health, 1, "0.1ms", nullptr, {
-            choice_item(0, "HEALTH POSITION", &health_position_index, bar_pos_options(), 4),
-            range_item(0, "HEALTH WIDTH", &health_width_px, 2, 12, 1, " px"),
-            toggle_item(0, "HEALTH NUMBER", &health_show_number),
-            choice_item(0, "HEALTH COLOR", &health_color_mode_index, onoff_color_options(), 2),
-            toggle_item(0, "HEALTH GRADIENT", &health_gradient),
-            choice_item(0, "STATIC HP COLOR", &health_color_index, esp_color_options(), 6),
-            range_item(0, "HEALTH OPACITY", &health_opacity_pct, 10, 100, 10, "%"),
-        });
-    add(0, "names", "NAMES", "Show player names centred above each box.",
-        &names_enabled, 1, "0.1ms", nullptr, {
-            range_item(0, "NAME SIZE", &name_font_px, 9, 22, 1, " px"),
-            choice_item(0, "NAME COLOR", &name_color_index, esp_color_options(), 6),
-            range_item(0, "NAME OPACITY", &name_opacity_pct, 10, 100, 10, "%"),
-        });
-    add(0, "weapons", "WEAPONS", "Print the active weapon name under each player.",
-        &weapons_enabled, 1, "0.1ms", nullptr, {
-            choice_item(0, "WEAPON COLOR", &weapon_color_index, esp_color_options(), 6),
-            range_item(0, "WEAPON OPACITY", &weapon_opacity_pct, 10, 100, 10, "%"),
-        });
-    add(0, "distance", "DISTANCE", "Show distance to each player below the box.",
-        &esp_distance, 1, "0.1ms", nullptr, {
-            choice_item(0, "DISTANCE UNIT", &distance_format_index, distance_unit_options(), 2),
-            choice_item(0, "DISTANCE COLOR", &distance_color_index, esp_color_options(), 6),
-            range_item(0, "DISTANCE OPACITY", &distance_opacity_pct, 10, 100, 10, "%"),
-        });
-    add(0, "armor_bar", "ARMOR_BAR", "Draw an armor bar beside the health bar.",
-        &armor_enabled, 1, "0.1ms", nullptr, {
-            range_item(0, "ARMOR WIDTH", &armor_width_px, 2, 12, 1, " px"),
-            toggle_item(0, "ARMOR NUMBER", &armor_show_number),
-            range_item(0, "ARMOR OPACITY", &armor_opacity_pct, 10, 100, 10, "%"),
-        });
-    add(0, "head_circle", "HEAD_CIRCLE", "Mark the enemy head with a neon circle.",
-        &head_circle_enabled, 1, "0.1ms", nullptr, {
-            range_item(0, "HEAD RADIUS", &head_radius_px, 4, 20, 1, " px"),
-            range_item(0, "HEAD THICKNESS", &head_thickness_px, 1, 5, 1, " px"),
-            choice_item(0, "HEAD COLOR", &head_color_index, esp_color_options(), 6),
-            range_item(0, "HEAD OPACITY", &head_opacity_pct, 10, 100, 10, "%"),
         });
     add(0, "snaplines", "SNAPLINES", "Draw lines from the screen edge to enemy boxes.",
         &esp_snaplines, 1, "0.1ms", nullptr, {

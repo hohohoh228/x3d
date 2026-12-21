@@ -1,6 +1,6 @@
 {
-  "version": "v0.9.0",
-  "cheat_version": "v0.9.0",
+  "version": "v0.9.1",
+  "cheat_version": "v0.9.1",
   "windows_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.exe",
   "windows_dll_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.dll",
   "linux_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat",
@@ -9,5 +9,5 @@
   "linux_app_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d-linux",
   "windows_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.ico",
   "linux_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.png",
-  "notes": "v0.9.0: full Aimbot module (held ALT/SHIFT/CTRL key, FOV in px, smoothing 1-20, HEAD/NECK/CHEST bone, team check, visible-only via m_bSpotted, writes QAngle to dwViewAngles only when enabled and key held, default off, aim_* persisted in overlay.json). New card-based Cheat Console overlay UI on Linux (x3d://cs2, 6 tabs VISION/MOVEMENT/COMBAT/HUD/LOADOUT/CUSTOM, 2-column module cards with [ ON ]/[OFF] and inline + options, search, profiles profile_01..05, PAYLOAD BUDGET/ACTIVE MODULES, INSERT/ESC/END footer with event log, X11 input grab, JSON-persisted card_open_*). Runtime-updated dwViewAngles added to offsets.ini snapshot (cs2-dumper 2026-12-08 19:37 UTC, build 14201). RED console mockup and style guide included in docs/cs2-cheat-console/."
+  "notes": "v0.9.1: compact X3D menu rewrite for Linux and Windows. Removed right panel (PAYLOAD BUDGET / ACTIVE MODULES / PROFILES / COUNTERPLAY) and COST/OVERHEAD rows. Narrow left section rail (01 VISION..06 CUSTOM) + single-column feature list with [ ON ]/[OFF] toggle, title and +/- expander. Smooth ~0.2s accordion expansion (only one feature open at a time) with inline checkboxes, sliders and value choices; VISION order Skeleton, Names, Distance, Head Circle, Health Bar, Weapons, Armor Bar, Glow (+ Box ESP, Snaplines, Arrows, View Direction, Filters). Single-line top bar: x3d://cs2 | CONNECTED | FPS: <real CS2 fps> | PING: <real ping or -> | BUILD 0.9.1 + PANIC + [X]. Footer shows only INSERT menu, ESC close, END panic. Drag by title, resize by any edge/corner, clamped to screen, geometry and open card persisted in overlay.json. Input capture/cursor behavior unchanged (INSERT/ESC without CS2 pause menu, END panic)."
 }
