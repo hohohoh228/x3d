@@ -33,6 +33,7 @@ struct MapRegion {
     std::uintptr_t end = 0;
     std::uintptr_t offset = 0;
     std::string path;
+    std::string resolved_path;
 };
 
 std::string trim_left(std::string text) {
@@ -86,6 +87,9 @@ bool read_maps(pid_t pid, std::vector<MapRegion>& regions) {
         if (region.path.size() > deleted.size() &&
             region.path.compare(region.path.size() - deleted.size(), deleted.size(), deleted) == 0) {
             region.path.resize(region.path.size() - deleted.size());
+        }
+        if (!region.path.empty() && region.path[0] == '/') {
+            region.resolved_path = "/proc/" + std::to_string(pid) + "/root" + region.path;
         }
         regions.push_back(region);
     }
