@@ -32,6 +32,7 @@ struct Ui {
     guint cursor_timer = 0;
     guint restart_timer = 0;
     bool restart_pending = false;
+    bool auto_update_attempted = false;
     std::string local_cheat_version;
     std::shared_ptr<x3d::AsyncJob<updater::MenuUpdateResult>> update_job;
     std::shared_ptr<x3d::AsyncJob<x3d::InjectResult>> inject_job;
@@ -388,7 +389,7 @@ void update_ui(Ui* ui) {
     if (st.outdated) {
         gtk_style_context_add_class(meta_css, "meta-alert");
         gtk_widget_set_tooltip_text(ui->meta_label,
-                                    "New x3d/cheat version is available. Press UPDATE to update and restart.");
+                                    "Release version differs from the installed one. Updating all cheat files from the latest GitHub release...");
     } else {
         gtk_widget_set_tooltip_text(ui->meta_label, nullptr);
     }
@@ -574,7 +575,13 @@ gboolean on_cursor_tick(gpointer data) {
         x3d::StartupCheckResult result;
         if (x3d::poll_job(ui->check_job, result)) {
             ui->check_job.reset();
+            const bool release_differs = result.update.ok && result.update.outdated;
             x3d::apply_startup_check(ui->state, result);
+            if (!ui->auto_update_attempted && release_differs && !ui->state.busy() &&
+                !ui->restart_pending) {
+                ui->auto_update_attempted = true;
+                start_operation(ui, x3d::Op::Update);
+            }
             update_ui(ui);
         }
     }

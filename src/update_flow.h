@@ -41,16 +41,15 @@ inline void log_cached_offsets(AppState& state) {
 }
 
 struct StartupCheckResult {
-    updater::UpdateResult offsets;
     updater::UpdateCheckResult update;
 };
 
-// Runs on x3d startup in a worker thread: refreshes cs2-dumper offsets if
-// they changed and checks GitHub for a newer x3d/cheat release.
+// Runs on x3d startup in a worker thread: checks ONLY the latest GitHub
+// release (releases/latest/download/version.json). Offsets are refreshed by
+// cs2-cheat itself on launch, not by the injector.
 inline StartupCheckResult run_startup_check(const std::string& local_app_version,
                                             const std::string& local_cheat_version) {
     StartupCheckResult result;
-    result.offsets = updater::update_offsets();
     result.update = updater::check_for_updates(local_app_version, local_cheat_version);
     return result;
 }
@@ -101,7 +100,6 @@ inline void apply_update_check(AppState& state, const updater::UpdateCheckResult
 }
 
 inline void apply_startup_check(AppState& state, const StartupCheckResult& result) {
-    log_offsets_update(state, result.offsets);
     apply_update_check(state, result.update);
 }
 
@@ -140,7 +138,7 @@ inline bool apply_update_result(AppState& state, const updater::MenuUpdateResult
     } else {
         state.local_app_version = result.app.version;
     }
-    state.app_outdated = updater::is_newer_version(manifest.version, state.local_app_version);
+    state.app_outdated = updater::versions_differ(manifest.version, state.local_app_version);
 
     // --- cheat self-update -----------------------------------------------
     bool cheat_updated = false;
@@ -169,7 +167,7 @@ inline bool apply_update_result(AppState& state, const updater::MenuUpdateResult
         state.add_log(" OK ", LogKind::Ok, "inject library updated");
     }
     state.cheat_outdated =
-        updater::is_newer_version(manifest.cheat_version, state.local_cheat_version);
+        updater::versions_differ(manifest.cheat_version, state.local_cheat_version);
 
     // --- icons ------------------------------------------------------------
     bool icon_updated = false;

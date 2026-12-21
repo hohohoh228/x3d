@@ -111,6 +111,11 @@ ManifestResult fetch_manifest();
 // `remote` is strictly newer than `local`.
 bool is_newer_version(const std::string& remote, const std::string& local);
 
+// True when the release version differs from the local one (leading "v" is
+// ignored). Any mismatch triggers a full sync of the cheat files from the
+// latest GitHub release.
+bool versions_differ(const std::string& remote, const std::string& local);
+
 std::string cheat_version_file();
 std::string local_cheat_version(const std::string& fallback);
 bool install_cheat_version(const std::string& version, std::string* error = nullptr);

@@ -252,6 +252,18 @@ bool is_newer_version(const std::string& remote, const std::string& local) {
     return false;
 }
 
+bool versions_differ(const std::string& remote, const std::string& local) {
+    auto normalize = [](std::string value) {
+        value = trim(value);
+        if (!value.empty() && (value[0] == 'v' || value[0] == 'V')) value.erase(0, 1);
+        return value;
+    };
+    const std::string r = normalize(remote);
+    const std::string l = normalize(local);
+    if (r.empty()) return false;
+    return r != l;
+}
+
 ManifestResult fetch_manifest() {
     ManifestResult result;
     std::string body;
@@ -429,8 +441,8 @@ UpdateCheckResult check_for_updates(const std::string& local_app_version,
     result.latest_app_version = manifest.manifest.version;
     result.latest_cheat_version = manifest.manifest.cheat_version;
     result.notes = manifest.manifest.notes;
-    result.app_outdated = is_newer_version(result.latest_app_version, local_app_version);
-    result.cheat_outdated = is_newer_version(result.latest_cheat_version, local_cheat_version);
+    result.app_outdated = versions_differ(result.latest_app_version, local_app_version);
+    result.cheat_outdated = versions_differ(result.latest_cheat_version, local_cheat_version);
     result.outdated = result.app_outdated || result.cheat_outdated;
     return result;
 }
@@ -455,18 +467,27 @@ MenuUpdateResult update_everything(const std::string& local_app_version,
 
         if (url.empty()) {
             cheat.error = "no binary for this platform";
-        } else if (!is_newer_version(manifest.cheat_version, local_cheat_version) &&
-                   offsets::codec::file_exists(cheat.binary_path)) {
-            cheat.ok = true;
-            cheat.up_to_date = true;
-            cheat.version = local_cheat_version;
         } else {
             std::string body;
             std::string error;
+            std::string existing;
             if (!offsets::http::get(url, body, error)) {
                 cheat.error = "download: " + error;
             } else if (!has_binary_magic(body)) {
                 cheat.error = "downloaded file is not an executable";
+            } else if (offsets::codec::read_file(cheat.binary_path, existing, nullptr) &&
+                       existing == body) {
+                // File already matches the release; just keep the version file in sync.
+                std::string ver_error;
+                if (versions_differ(manifest.cheat_version, local_cheat_version) &&
+                    !install_cheat_version(manifest.cheat_version, &ver_error)) {
+                    cheat.error = "version file: " + ver_error;
+                } else {
+                    cheat.ok = true;
+                    cheat.up_to_date = !versions_differ(manifest.cheat_version, local_cheat_version);
+                    cheat.updated = versions_differ(manifest.cheat_version, local_cheat_version);
+                    cheat.version = manifest.cheat_version;
+                }
             } else if (!offsets::codec::ensure_parent_dir(cheat.binary_path)) {
                 cheat.error = "cannot create install folder";
             } else if (!offsets::codec::write_file(cheat.binary_path, body, &error)) {
@@ -558,7 +579,7 @@ MenuUpdateResult update_everything(const std::string& local_app_version,
 #else
         const std::string& app_url = manifest.linux_app_url;
 #endif
-        if (!is_newer_version(manifest.version, local_app_version)) {
+        if (!versions_differ(manifest.version, local_app_version)) {
             app.ok = true;
             app.up_to_date = true;
             app.version = local_app_version;

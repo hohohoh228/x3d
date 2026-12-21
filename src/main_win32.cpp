@@ -59,6 +59,7 @@ struct Ui {
     UINT_PTR cursor_timer = 0;
     UINT_PTR restart_timer = 0;
     bool restart_pending = false;
+    bool auto_update_attempted = false;
     std::string local_cheat_version;
     std::shared_ptr<x3d::AsyncJob<updater::MenuUpdateResult>> update_job;
     std::shared_ptr<x3d::AsyncJob<x3d::InjectResult>> inject_job;
@@ -710,7 +711,13 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                     x3d::StartupCheckResult result;
                     if (x3d::poll_job(g_ui.check_job, result)) {
                         g_ui.check_job.reset();
+                        const bool release_differs = result.update.ok && result.update.outdated;
                         x3d::apply_startup_check(g_ui.state, result);
+                        if (!g_ui.auto_update_attempted && release_differs &&
+                            !g_ui.state.busy() && !g_ui.restart_pending) {
+                            g_ui.auto_update_attempted = true;
+                            start_operation(hwnd, x3d::Op::Update);
+                        }
                         InvalidateRect(hwnd, nullptr, FALSE);
                     }
                 }
