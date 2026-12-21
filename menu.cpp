@@ -1226,16 +1226,32 @@ struct Menu::Impl {
             dl->AddRectFilled(ImVec2{wp.x + inset, y}, ImVec2{wmax.x - inset, y2},
                               to_u32(rowc), 0.0f);
         }
-        // Inner scanlines.
+        // Rounded horizontal inset at row y (keeps effects inside the rounded silhouette).
+        auto row_inset = [&](float y) -> float {
+            if (r <= 0.5f) return 0.0f;
+            if (y < wp.y + r) {
+                const float d = (wp.y + r) - y;
+                return r - std::sqrt(std::max(0.0f, r * r - d * d));
+            }
+            if (y > wmax.y - r) {
+                const float d = y - (wmax.y - r);
+                return r - std::sqrt(std::max(0.0f, r * r - d * d));
+            }
+            return 0.0f;
+        };
+        // Inner scanlines (clipped to the rounded corners).
         if (cfg.scanlines && cfg.scanline_opacity > 0.001f) {
             const ImU32 sc = IM_COL32(160, 160, 176,
                                       static_cast<int>(std::lround(cfg.scanline_opacity * 255.0f *
                                                                    alpha_mul)));
             for (float y = wp.y; y < wmax.y; y += 3.0f) {
-                dl->AddLine(ImVec2{wp.x, y}, ImVec2{wmax.x, y}, sc, 1.0f);
+                const float inset = row_inset(y + 0.5f);
+                if (wmax.x - inset > wp.x + inset) {
+                    dl->AddLine(ImVec2{wp.x + inset, y}, ImVec2{wmax.x - inset, y}, sc, 1.0f);
+                }
             }
         }
-        // Noise.
+        // Noise (only inside the rounded silhouette).
         if (cfg.noise) {
             uint32_t seed = static_cast<uint32_t>(ImGui::GetTime() * 1000.0) * 2654435761u;
             for (int i = 0; i < 90; ++i) {
@@ -1243,21 +1259,23 @@ struct Menu::Impl {
                 const float nx = wp.x + static_cast<float>(seed % 10000u) / 10000.0f * ws.x;
                 seed = seed * 1664525u + 1013904223u;
                 const float ny = wp.y + static_cast<float>(seed % 10000u) / 10000.0f * ws.y;
+                const float inset = row_inset(ny);
+                if (nx < wp.x + inset + 1.0f || nx > wmax.x - inset - 2.0f) continue;
                 dl->AddRectFilled(ImVec2{nx, ny}, ImVec2{nx + 1.0f, ny + 1.0f},
                                   IM_COL32(200, 200, 210, static_cast<int>(7.0f * alpha_mul)));
             }
         }
-        // Vignette strips.
-        if (cfg.vignette) {
-            const int a0 = static_cast<int>(clamp01(alpha_mul) * 170.0f);
-            const ImU32 black = IM_COL32(0, 0, 0, a0);
-            const ImU32 clear = IM_COL32(0, 0, 0, 0);
-            const float vw = std::min(70.0f, ws.x * 0.12f);
-            const float vh = std::min(60.0f, ws.y * 0.12f);
-            dl->AddRectFilledMultiColor(wp, ImVec2{wmax.x, wp.y + vh}, black, black, clear, clear);
-            dl->AddRectFilledMultiColor(ImVec2{wp.x, wmax.y - vh}, wmax, clear, clear, black, black);
-            dl->AddRectFilledMultiColor(wp, ImVec2{wp.x + vw, wmax.y}, black, clear, clear, black);
-            dl->AddRectFilledMultiColor(ImVec2{wmax.x - vw, wp.y}, wmax, clear, black, black, clear);
+        // Vignette: inner rounded edge shadows (no square strips leaking into corners).
+        if (cfg.vignette && r > 0.5f) {
+            const float a0 = clamp01(alpha_mul) * 0.22f;
+            for (int i = 1; i <= 5; ++i) {
+                const float inset = static_cast<float>(i) * 2.0f;
+                const float a = a0 * (1.0f - static_cast<float>(i) / 6.0f);
+                dl->AddRect(ImVec2{wp.x + inset, wp.y + inset},
+                            ImVec2{wmax.x - inset, wmax.y - inset},
+                            IM_COL32(0, 0, 0, static_cast<int>(std::lround(a * 255.0f))),
+                            std::max(0.0f, r - inset * 0.6f), 0, 3.0f);
+            }
         }
         // Outer border.
         dl->AddRect(wp, wmax, to_u32(cfg.border, alpha_mul), radius, 0, 1.5f);

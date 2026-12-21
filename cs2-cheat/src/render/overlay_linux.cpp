@@ -772,16 +772,23 @@ void draw_menu(cairo_t* cr, double mx, double my, const MenuLayout& layout,
     const double content_x = layout.rail_w;
     const double content_w = layout.w - layout.rail_w;
 
+    const double radius = cfg::corner_px() * ui;
     if (cfg::menu_shadow.load()) {
-        cairo_rectangle(cr, mx + 6.0 * ui, my + 6.0 * ui, layout.w, layout.h);
-        set_color(cr, rgb(0, 0, 0), 0.55);
+        // Rounded drop shadow (no square behind the rounded corners).
+        rounded_rect(cr, mx + 6.0 * ui, my + 6.0 * ui, layout.w, layout.h, radius);
+        set_color(cr, rgb(0, 0, 0), 0.50);
         cairo_fill(cr);
     }
     cairo_save(cr);
     cairo_translate(cr, mx, my);
+    // Everything inside the panel is clipped to the rounded silhouette so
+    // scanlines, noise, vignette and fills never leak into the corners.
+    cairo_save(cr);
+    rounded_rect(cr, 0, 0, layout.w, layout.h, radius);
+    cairo_clip(cr);
 
     const double bg_alpha = cfg::background_opacity() * (0.55 + 0.45 * cfg::window_opacity());
-    rounded_rect(cr, 0, 0, layout.w, layout.h, cfg::corner_px() * ui);
+    rounded_rect(cr, 0, 0, layout.w, layout.h, radius);
     set_color(cr, kBlack, bg_alpha);
     cairo_fill(cr);
 
@@ -837,7 +844,6 @@ void draw_menu(cairo_t* cr, double mx, double my, const MenuLayout& layout,
     cairo_line_to(cr, layout.rail.x + layout.rail.w - 0.5, layout.rail.y + layout.rail.h);
     cairo_stroke(cr);
 
-    const double radius = cfg::corner_px() * ui;
     const double border = 1.5 * cfg::border_px();
     stroke_glow(cr, 1.0, 1.0, layout.w - 2.0, layout.h - 2.0, kRed, 0.55);
     rounded_rect(cr, border * 0.5, border * 0.5, layout.w - border, layout.h - border, radius);
@@ -1250,7 +1256,8 @@ void draw_menu(cairo_t* cr, double mx, double my, const MenuLayout& layout,
                       diag, 9.0 * ui, false,
                       frame.api_ok ? rgb(0, 190, 100) : kDim, diag_w + 4.0 * ui);
     (void)content_w;
-    cairo_restore(cr);
+    cairo_restore(cr); // rounded clip
+    cairo_restore(cr); // translate
 }
 
 std::string watermark_line(const OverlayFrame& frame) {
@@ -3102,6 +3109,52 @@ void add_shape_rect(std::vector<XRectangle>& rects, int width, int height,
     rects.push_back(rect);
 }
 
+void add_rounded_shape_rect(std::vector<XRectangle>& rects, int width, int height,
+                            double x, double y, double w, double h, double radius) {
+    int left = static_cast<int>(std::floor(x));
+    int top = static_cast<int>(std::floor(y));
+    int right = static_cast<int>(std::ceil(x + w));
+    int bottom = static_cast<int>(std::ceil(y + h));
+    left = std::clamp(left, 0, width);
+    top = std::clamp(top, 0, height);
+    right = std::clamp(right, 0, width);
+    bottom = std::clamp(bottom, 0, height);
+    if (right <= left || bottom <= top) return;
+    const int rr = std::clamp(static_cast<int>(std::lround(radius)), 0,
+                              std::min((right - left) / 2, (bottom - top) / 2));
+    if (rr <= 0) {
+        add_shape_rect(rects, width, height, x, y, w, h);
+        return;
+    }
+    auto inset_for_row = [&](int py) -> int {
+        double inset = 0.0;
+        if (py < top + rr) {
+            const double d = static_cast<double>(top + rr) - (static_cast<double>(py) + 0.5);
+            const double sq = std::max(0.0, static_cast<double>(rr) * rr - d * d);
+            inset = static_cast<double>(rr) - std::sqrt(sq);
+        } else if (py >= bottom - rr) {
+            const double d = (static_cast<double>(py) + 0.5) - static_cast<double>(bottom - rr);
+            const double sq = std::max(0.0, static_cast<double>(rr) * rr - d * d);
+            inset = static_cast<double>(rr) - std::sqrt(sq);
+        }
+        return static_cast<int>(std::ceil(inset - 1e-6));
+    };
+    int run_y = top;
+    int run_inset = inset_for_row(top);
+    for (int py = top + 1; py <= bottom; ++py) {
+        const int inset = py < bottom ? inset_for_row(py) : -1;
+        if (py == bottom || inset != run_inset) {
+            const int l = left + run_inset;
+            const int r = right - run_inset;
+            if (r > l) {
+                add_shape_rect(rects, width, height, l, run_y, r - l, py - run_y);
+            }
+            run_y = py;
+            run_inset = inset;
+        }
+    }
+}
+
 bool same_shape_rects(const std::vector<XRectangle>& a, const std::vector<XRectangle>& b) {
     if (a.size() != b.size()) return false;
     for (std::size_t i = 0; i < a.size(); ++i) {
@@ -3123,8 +3176,8 @@ void update_bounding_shape(LinuxOverlay& o, const OverlayFrame& frame) {
     const double ui = o.ui;
 
     if (o.menu_open) {
-        add_shape_rect(rects, o.width, o.height, o.menu_x - 1.0, o.menu_y - 1.0,
-                       o.layout.w + 2.0, o.layout.h + 2.0);
+        add_rounded_shape_rect(rects, o.width, o.height, o.menu_x, o.menu_y, o.layout.w + 0.5,
+                               o.layout.h + 0.5, cfg::corner_px() * ui);
     }
 
     if (cfg::watermark.load()) {
@@ -3138,12 +3191,12 @@ void update_bounding_shape(LinuxOverlay& o, const OverlayFrame& frame) {
         double fx = 0.0, fy = 0.0, fw = 0.0, fh = 0.0;
         active_features_bounds(o.cr, static_cast<double>(o.width),
                                static_cast<double>(o.height), ui, fx, fy, fw, fh);
-        add_shape_rect(rects, o.width, o.height, fx - 1.0, fy - 1.0, fw + 2.0, fh + 2.0);
+        add_rounded_shape_rect(rects, o.width, o.height, fx, fy, fw, fh, 4.0 * ui);
     }
     if (cfg::show_keybinds.load()) {
         double kx = 0.0, ky = 0.0, kw = 0.0, kh = 0.0;
         keybind_bounds(static_cast<double>(o.width), ui, kx, ky, kw, kh);
-        add_shape_rect(rects, o.width, o.height, kx - 1.0, ky - 1.0, kw + 2.0, kh + 2.0);
+        add_rounded_shape_rect(rects, o.width, o.height, kx, ky, kw, kh, 4.0 * ui);
     }
 
     if (cfg::esp_enabled.load() && !(cfg::stream_proof.load() && esp_stream_active())) {

@@ -115,6 +115,9 @@ struct Shared {
     bool embedded_child = false;  // overlay/menu are WS_CHILD of the game window
     bool menu_rgn_valid = false;
     bool menu_shadow_rgn = false;
+    int menu_rgn_radius = -1;
+    int menu_rgn_w = -1;
+    int menu_rgn_h = -1;
     bool hover_close = false;
     bool hover_panic = false;
     bool hover_search = false;
@@ -841,13 +844,20 @@ void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row
     DeleteObject(rail_bg);
     fill_solid(dc, layout.rail.right - 1, header_h, 1, layout.height - header_h, kRedLine);
 
-    // border
+    // rounded border (window region is rounded too, so corners stay clean)
+    const int corner_r = std::max(0, mscaled(cfg::corner_px()));
     const int border = std::clamp(cfg::border_px(), 1, 4);
-    for (int i = 0; i < border; ++i) {
-        RECT fr{i, i, layout.width - i, layout.height - i};
-        HBRUSH rb = CreateSolidBrush(RGB(kRed.r, kRed.g, kRed.b));
-        FrameRect(dc, &fr, rb);
-        DeleteObject(rb);
+    {
+        HGDIOBJ old_brush = SelectObject(dc, GetStockObject(NULL_BRUSH));
+        for (int i = 0; i < border; ++i) {
+            HPEN pen = CreatePen(PS_SOLID, 1, RGB(kRed.r, kRed.g, kRed.b));
+            HGDIOBJ old_pen = SelectObject(dc, pen);
+            const int rr = std::max(0, corner_r - i);
+            RoundRect(dc, i, i, layout.width - i, layout.height - i, rr * 2 + 1, rr * 2 + 1);
+            SelectObject(dc, old_pen);
+            DeleteObject(pen);
+        }
+        SelectObject(dc, old_brush);
     }
     // header
     fill_solid(dc, 0, 0, layout.width, header_h, RGB(16, 6, 6));
@@ -1229,25 +1239,24 @@ void draw_menu(HDC dc, int width, int height, const OverlayFrame& frame, int row
 }
 
 void apply_menu_region(HWND hwnd) {
-    const bool shadow = cfg::menu_shadow.load();
-    if (g.menu_rgn_valid && g.menu_shadow_rgn == shadow) return;
     const MenuLayout layout = compute_layout();
     const int w = layout.width;
     const int h = layout.height;
-    const int m = mscaled(6);
-    HRGN rgn = CreateRectRgn(0, 0, w, h);
-    if (shadow) {
-        // The shadow offset matches the Linux panel and lives in the extra
-        // right/bottom margin of the menu window.
-        HRGN sr = CreateRectRgn(m, m, w + m, h + m);
-        if (sr) {
-            CombineRgn(rgn, rgn, sr, RGN_OR);
-            DeleteObject(sr);
-        }
+    const int radius = std::max(0, mscaled(cfg::corner_px()));
+    if (g.menu_rgn_valid && g.menu_rgn_radius == radius && g.menu_rgn_w == w &&
+        g.menu_rgn_h == h) {
+        return;
     }
+    // Rounded window region: pixels outside the rounded silhouette are not
+    // part of the window at all, so no black square appears in the corners.
+    HRGN rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, radius * 2 + 1, radius * 2 + 1);
+    if (!rgn) rgn = CreateRectRgn(0, 0, w, h);
     SetWindowRgn(hwnd, rgn, TRUE); // system owns rgn after SetWindowRgn
     g.menu_rgn_valid = true;
-    g.menu_shadow_rgn = shadow;
+    g.menu_shadow_rgn = cfg::menu_shadow.load();
+    g.menu_rgn_radius = radius;
+    g.menu_rgn_w = w;
+    g.menu_rgn_h = h;
 }
 
 void paint_menu(HWND hwnd, const OverlayFrame& frame) {

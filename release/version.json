@@ -1,6 +1,6 @@
 {
-  "version": "v0.7.0",
-  "cheat_version": "v0.7.0",
+  "version": "v0.7.1",
+  "cheat_version": "v0.7.1",
   "windows_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.exe",
   "windows_dll_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.dll",
   "linux_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat",
@@ -9,5 +9,5 @@
   "linux_app_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d-linux",
   "windows_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.ico",
   "linux_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.png",
-  "notes": "UI/UX overhaul: screen-clamped resizable menu on all 8 edges/corners with persisted geometry, dynamic section header, connected/disconnected status chip, custom checkboxes and neon sliders, double-click confirm PANIC/RESET, section collapse arrows, settings search, LEGIT/RAGE/HVH presets, compact watermark (fps/ping/time/version), active features strip, keybind list HUD, offsets/API/uptime/entity diagnostics, event log, Up/Down/Enter navigation, brighter red contrast."
+  "notes": "Fixed rounded-corner artifacts: Linux overlay clips all panel effects (scanlines/noise/vignette/header/rail) to the rounded silhouette and XShape now follows the rounded outline; Windows menu uses a rounded window region and rounded border; standalone ImGui menu clips scanlines/noise/vignette inside rounded corners. Added the rewritten production ImGui ESP module (compact toggle+gear rows with 0.2s clip animation, neon silhouette overlay, custom color picker, JSON config)."
 }

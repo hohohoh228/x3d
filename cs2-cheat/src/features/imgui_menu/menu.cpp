@@ -744,9 +744,9 @@ struct Menu::Impl {
                 const ImVec2 rmin = ImGui::GetItemRectMin();
                 const ImVec2 rmax = ImGui::GetItemRectMax();
                 if (selected) {
-                    dl->AddRectFilled(ImVec2{rmin.x, rmin.y + 4.0f},
-                                      ImVec2{rmin.x + 2.0f, rmax.y - 4.0f},
-                                      to_u32(cfg.accent));
+                    ImGui::GetWindowDrawList()->AddRectFilled(
+                        ImVec2{rmin.x, rmin.y + 4.0f}, ImVec2{rmin.x + 2.0f, rmax.y - 4.0f},
+                        to_u32(cfg.accent));
                 }
                 ImGui::PopID();
             }
@@ -1011,9 +1011,24 @@ struct Menu::Impl {
         if (button_dark("cfg_reset", "RESET THEME", 150.0f, false)) {
             const std::string keep_name = cfg.profile_name;
             const std::string keep_version = cfg.version;
+            const float keep_x = cfg.window_x;
+            const float keep_y = cfg.window_y;
+            const float keep_w = cfg.window_width;
+            const float keep_h = cfg.window_height;
+            const int keep_tab = cfg.active_tab;
+            const ImGuiKey keep_menu = cfg.menu_key;
+            const ImGuiKey keep_close = cfg.close_key;
             cfg = Config{};
             cfg.profile_name = keep_name;
             cfg.version = keep_version;
+            cfg.window_x = keep_x;
+            cfg.window_y = keep_y;
+            cfg.window_width = keep_w;
+            cfg.window_height = keep_h;
+            cfg.active_tab = keep_tab;
+            cfg.menu_key = keep_menu;
+            cfg.close_key = keep_close;
+            previous_tab = keep_tab;
             dirty = true;
             save_now();
         }
@@ -1057,14 +1072,14 @@ struct Menu::Impl {
     bool save_now() const { return save_config_file(config_path, cfg); }
 
     void save_geometry() {
-        dirty = true;
         dirty_at = 0.0;
-        save_now();
+        if (save_now()) dirty = false;
     }
 
     void handle_input(const ImVec2& display, float dt) {
         const ImVec2 mouse = ImGui::GetIO().MousePos;
-        const bool enabled = open && appear >= 1.0f && !minimized;
+        const bool visible_done = open && appear >= 1.0f;
+        const bool enabled = visible_done && !minimized;
         Rect r{cfg.window_x, cfg.window_y, cfg.window_width, cfg.window_height};
 
         // Clamp restored geometry inside the viewport.
@@ -1125,12 +1140,14 @@ struct Menu::Impl {
         const float close_x = r.x + r.w - 36.0f;
         const float min_x = close_x - 34.0f;
         const float panic_x = min_x - 92.0f;
-        const bool on_header = mouse.x >= r.x && mouse.x <= r.x + r.w && mouse.y >= r.y &&
-                               mouse.y <= r.y + kHeaderHeight;
         const bool on_header_button =
             (mouse.x >= panic_x && mouse.x <= r.x + r.w) && mouse.y >= r.y &&
             mouse.y <= r.y + kHeaderHeight;
-        if (enabled && !resizing && !dragging && on_header && !on_header_button &&
+        const bool header_h = minimized ? kHeaderHeight + 10.0f : kHeaderHeight;
+        const bool on_header_min =
+            mouse.x >= r.x && mouse.x <= r.x + r.w && mouse.y >= r.y &&
+            mouse.y <= r.y + header_h;
+        if (visible_done && !resizing && !dragging && on_header_min && !on_header_button &&
             ImGui::IsMouseClicked(ImGuiMouseButton_Left) && hover_zone == 0) {
             dragging = true;
             drag_mouse0 = mouse;
@@ -1186,23 +1203,55 @@ struct Menu::Impl {
             }
             dl->PopClipRect();
         }
-        // Base fill + subtle vertical gradient.
+        // Base fill + rounded vertical gradient (pixel strips respect corner radius).
         dl->AddRectFilled(wp, wmax, to_u32(cfg.window_bg, alpha_mul), radius);
-        dl->AddRectFilledMultiColor(wp, wmax,
-                                    to_u32(cfg.bg_top, alpha_mul * 0.96f),
-                                    to_u32(cfg.bg_top, alpha_mul * 0.96f),
-                                    to_u32(cfg.bg_bottom, alpha_mul * 0.98f),
-                                    to_u32(cfg.bg_bottom, alpha_mul * 0.98f));
-        // Inner scanlines.
+        const float grad_h = std::max(1.0f, ws.y);
+        const float r = std::min(radius, std::min(ws.x, ws.y) * 0.5f);
+        for (float y = wp.y; y < wmax.y; y += 2.0f) {
+            const float tgrad = clamp01((y - wp.y) / grad_h);
+            Color rowc = mix_color(cfg.bg_top, cfg.bg_bottom, tgrad);
+            float inset = 0.0f;
+            if (r > 0.5f) {
+                if (y < wp.y + r) {
+                    const float d = (wp.y + r) - y;
+                    inset = r - std::sqrt(std::max(0.0f, r * r - d * d));
+                } else if (y > wmax.y - r - 2.0f) {
+                    const float d = y + 2.0f - (wmax.y - r);
+                    if (d > 0.0f) inset = r - std::sqrt(std::max(0.0f, r * r - d * d));
+                }
+            }
+            rowc.a = clamp01(rowc.a * alpha_mul);
+            const float y2 = std::min(wmax.y, y + 2.0f);
+            if (y2 > wp.y + r && y < wmax.y - r) inset = 0.0f;
+            dl->AddRectFilled(ImVec2{wp.x + inset, y}, ImVec2{wmax.x - inset, y2},
+                              to_u32(rowc), 0.0f);
+        }
+        // Rounded horizontal inset at row y (keeps effects inside the rounded silhouette).
+        auto row_inset = [&](float y) -> float {
+            if (r <= 0.5f) return 0.0f;
+            if (y < wp.y + r) {
+                const float d = (wp.y + r) - y;
+                return r - std::sqrt(std::max(0.0f, r * r - d * d));
+            }
+            if (y > wmax.y - r) {
+                const float d = y - (wmax.y - r);
+                return r - std::sqrt(std::max(0.0f, r * r - d * d));
+            }
+            return 0.0f;
+        };
+        // Inner scanlines (clipped to the rounded corners).
         if (cfg.scanlines && cfg.scanline_opacity > 0.001f) {
             const ImU32 sc = IM_COL32(160, 160, 176,
                                       static_cast<int>(std::lround(cfg.scanline_opacity * 255.0f *
                                                                    alpha_mul)));
             for (float y = wp.y; y < wmax.y; y += 3.0f) {
-                dl->AddLine(ImVec2{wp.x, y}, ImVec2{wmax.x, y}, sc, 1.0f);
+                const float inset = row_inset(y + 0.5f);
+                if (wmax.x - inset > wp.x + inset) {
+                    dl->AddLine(ImVec2{wp.x + inset, y}, ImVec2{wmax.x - inset, y}, sc, 1.0f);
+                }
             }
         }
-        // Noise.
+        // Noise (only inside the rounded silhouette).
         if (cfg.noise) {
             uint32_t seed = static_cast<uint32_t>(ImGui::GetTime() * 1000.0) * 2654435761u;
             for (int i = 0; i < 90; ++i) {
@@ -1210,21 +1259,23 @@ struct Menu::Impl {
                 const float nx = wp.x + static_cast<float>(seed % 10000u) / 10000.0f * ws.x;
                 seed = seed * 1664525u + 1013904223u;
                 const float ny = wp.y + static_cast<float>(seed % 10000u) / 10000.0f * ws.y;
+                const float inset = row_inset(ny);
+                if (nx < wp.x + inset + 1.0f || nx > wmax.x - inset - 2.0f) continue;
                 dl->AddRectFilled(ImVec2{nx, ny}, ImVec2{nx + 1.0f, ny + 1.0f},
                                   IM_COL32(200, 200, 210, static_cast<int>(7.0f * alpha_mul)));
             }
         }
-        // Vignette strips.
-        if (cfg.vignette) {
-            const int a0 = static_cast<int>(clamp01(alpha_mul) * 170.0f);
-            const ImU32 black = IM_COL32(0, 0, 0, a0);
-            const ImU32 clear = IM_COL32(0, 0, 0, 0);
-            const float vw = std::min(70.0f, ws.x * 0.12f);
-            const float vh = std::min(60.0f, ws.y * 0.12f);
-            dl->AddRectFilledMultiColor(wp, ImVec2{wmax.x, wp.y + vh}, black, black, clear, clear);
-            dl->AddRectFilledMultiColor(ImVec2{wp.x, wmax.y - vh}, wmax, clear, clear, black, black);
-            dl->AddRectFilledMultiColor(wp, ImVec2{wp.x + vw, wmax.y}, black, clear, clear, black);
-            dl->AddRectFilledMultiColor(ImVec2{wmax.x - vw, wp.y}, wmax, clear, black, black, clear);
+        // Vignette: inner rounded edge shadows (no square strips leaking into corners).
+        if (cfg.vignette && r > 0.5f) {
+            const float a0 = clamp01(alpha_mul) * 0.22f;
+            for (int i = 1; i <= 5; ++i) {
+                const float inset = static_cast<float>(i) * 2.0f;
+                const float a = a0 * (1.0f - static_cast<float>(i) / 6.0f);
+                dl->AddRect(ImVec2{wp.x + inset, wp.y + inset},
+                            ImVec2{wmax.x - inset, wmax.y - inset},
+                            IM_COL32(0, 0, 0, static_cast<int>(std::lround(a * 255.0f))),
+                            std::max(0.0f, r - inset * 0.6f), 0, 3.0f);
+            }
         }
         // Outer border.
         dl->AddRect(wp, wmax, to_u32(cfg.border, alpha_mul), radius, 0, 1.5f);
@@ -1656,7 +1707,8 @@ struct Menu::Impl {
             waiting_keybind = 0;
             resizing = false;
             dragging = false;
-            save_now();
+            dirty_at = 0.0;
+            if (save_now()) dirty = false;
         }
     }
 };

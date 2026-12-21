@@ -2,7 +2,7 @@
 
 Красно-чёрное меню в терминальном стиле с логотипом **x3d**, кнопками **INJECT** и **UPDATE**, а также установщики для Windows и Linux. Весь проект (меню + `cs2-cheat`) находится в папке `~/Music/x3d` и опубликован в GitHub: <https://github.com/hohohoh228/x3d>.
 
-Версия: **v0.7.0**.
+Версия: **v0.7.1**.
 
 Логотип используется везде в интерфейсе: прозрачный wordmark `assets/x3d-logo-slash.png` — в окне меню и установщика поверх чёрного фона, версия с чёрным фоном `assets/x3d-logo-slash-v2.png` — в README и на странице репозитория, эмблема `assets/x3d-logo-emblem.png` — как маленькая иконка приложения (`assets/x3d.png` / `assets/x3d.ico`, окно, таскбар, `.desktop`, ярлыки и установщик).
 
@@ -210,4 +210,4 @@ ZIG=/path/to/zig scripts/build_all.sh
 
 В репозитории также лежат отдельные модули с новым интерфейсом (требуют ImGui и nlohmann/json, в текущую сборку `x3d` не подключены):
 - `cs2-cheat/src/features/imgui_menu/menu.h` и `menu.cpp` — чёрно-красное неоновое ImGui-меню с кастомными виджетами, ресайзом за 8 зон, анимациями и JSON-конфигом;
-- `cs2-cheat/src/features/imgui_esp/esp.h` и `esp.cpp` — ImGui DrawList ESP с настройками в JSON.
+- `cs2-cheat/src/features/imgui_esp/esp.h` и `esp.cpp` — внутренний ImGui ESP в стиле **neon silhouette overlay**: компактные строки функций с тумблером и шестерёнкой, плавно раскрывающиеся блоки настроек (ClipRect, ~0.2 с), кастомные неоновые чекбоксы/слайдеры/color picker/комбобоксы, заливка силуэта (враги `#FF0040`, свои `#00FF00`, alpha 50–70%), multi-layer неоновая обводка `#B026FF`, тонкий бокс, здоровье, имя, иконка оружия, дистанция, скелет, фильтры и stream-proof; полный JSON-конфиг (`nlohmann/json`).
