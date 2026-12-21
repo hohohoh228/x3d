@@ -441,9 +441,11 @@ UpdateCheckResult check_for_updates(const std::string& local_app_version,
     result.latest_app_version = manifest.manifest.version;
     result.latest_cheat_version = manifest.manifest.cheat_version;
     result.notes = manifest.manifest.notes;
-    result.app_outdated = versions_differ(result.latest_app_version, local_app_version);
+    // The injector itself (x3d) is never auto-updated: only the cheat files
+    // (cs2-cheat / cs2-cheat.so / cs2-cheat.dll) are synced from the release.
+    result.app_outdated = false;
     result.cheat_outdated = versions_differ(result.latest_cheat_version, local_cheat_version);
-    result.outdated = result.app_outdated || result.cheat_outdated;
+    result.outdated = result.cheat_outdated;
     return result;
 }
 
@@ -572,8 +574,13 @@ MenuUpdateResult update_everything(const std::string& local_app_version,
 #endif
 
         // --- x3d application binary -------------------------------------
+        // Intentionally NOT updated: the injector/app stays exactly as installed.
         AppUpdateResult& app = result.app;
         app.path = app_binary_path();
+        app.ok = true;
+        app.up_to_date = true;
+        app.version = local_app_version;
+#if 0
 #if defined(_WIN32)
         const std::string& app_url = manifest.windows_app_url;
 #else
@@ -610,9 +617,14 @@ MenuUpdateResult update_everything(const std::string& local_app_version,
                 }
             }
         }
+#endif
 
         // --- Application icon -------------------------------------------
+        // Intentionally NOT updated (part of the injector/app).
         IconUpdateResult& icon = result.icon;
+        icon.ok = true;
+        icon.updated = false;
+#if 0
 #if defined(_WIN32)
         const std::string& icon_url = manifest.windows_icon_url;
 #else
@@ -648,10 +660,11 @@ MenuUpdateResult update_everything(const std::string& local_app_version,
                 }
             }
         }
+#endif
     }
 
     result.ok = result.manifest.ok && result.cheat.ok && result.cheat.dll_ok &&
-                result.cheat.so_ok && result.app.ok && result.icon.ok;
+                result.cheat.so_ok;
     return result;
 }
 

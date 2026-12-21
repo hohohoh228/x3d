@@ -41,15 +41,16 @@ inline void log_cached_offsets(AppState& state) {
 }
 
 struct StartupCheckResult {
+    updater::UpdateResult offsets;
     updater::UpdateCheckResult update;
 };
 
-// Runs on x3d startup in a worker thread: checks ONLY the latest GitHub
-// release (releases/latest/download/version.json). Offsets are refreshed by
-// cs2-cheat itself on launch, not by the injector.
+// Runs on x3d startup in a worker thread: refreshes cs2-dumper offsets (as
+// before) and checks the latest GitHub release manifest for cheat files.
 inline StartupCheckResult run_startup_check(const std::string& local_app_version,
                                             const std::string& local_cheat_version) {
     StartupCheckResult result;
+    result.offsets = updater::update_offsets();
     result.update = updater::check_for_updates(local_app_version, local_cheat_version);
     return result;
 }
@@ -78,9 +79,9 @@ inline void apply_update_check(AppState& state, const updater::UpdateCheckResult
     state.latest_app_version = check.latest_app_version;
     state.latest_cheat_version = check.latest_cheat_version;
     state.latest_version = check.latest_app_version;
-    state.app_outdated = check.app_outdated;
+    state.app_outdated = false;
     state.cheat_outdated = check.cheat_outdated;
-    state.outdated = check.outdated;
+    state.outdated = check.cheat_outdated;
 
     if (!check.outdated) {
         state.add_log(" OK ", LogKind::Ok,
@@ -100,6 +101,7 @@ inline void apply_update_check(AppState& state, const updater::UpdateCheckResult
 }
 
 inline void apply_startup_check(AppState& state, const StartupCheckResult& result) {
+    log_offsets_update(state, result.offsets);
     apply_update_check(state, result.update);
 }
 
@@ -120,25 +122,10 @@ inline bool apply_update_result(AppState& state, const updater::MenuUpdateResult
     state.latest_app_version = manifest.version;
     state.latest_cheat_version = manifest.cheat_version;
 
-    // --- x3d application self-update -------------------------------------
-    bool app_installed = false;
-    if (!result.app.ok) {
-        state.add_log(" !! ", LogKind::Error,
-                      "x3d update failed: " + detail::short_text(result.app.error, 44));
-    } else if (result.app.updated) {
-        std::string commit_error;
-        if (updater::commit_app_update(result.app, &commit_error)) {
-            app_installed = true;
-            state.local_app_version = result.app.version;
-            state.add_log(" OK ", LogKind::Ok, "x3d updated -> " + result.app.version);
-        } else {
-            state.add_log(" !! ", LogKind::Error,
-                          "x3d replace failed: " + detail::short_text(commit_error, 38));
-        }
-    } else {
-        state.local_app_version = result.app.version;
-    }
-    state.app_outdated = updater::versions_differ(manifest.version, state.local_app_version);
+    // --- x3d application: never auto-updated -----------------------------
+    state.app_outdated = false;
+    state.local_app_version = result.app.version.empty() ? state.local_app_version
+                                                          : result.app.version;
 
     // --- cheat self-update -----------------------------------------------
     bool cheat_updated = false;
@@ -154,40 +141,30 @@ inline bool apply_update_result(AppState& state, const updater::MenuUpdateResult
     }
     if (!result.cheat.dll_ok) {
         state.add_log(" !! ", LogKind::Error,
-                      "inject dll update failed: " + detail::short_text(result.cheat.dll_error, 32));
+                      "cheat dll update failed: " + detail::short_text(result.cheat.dll_error, 32));
     } else if (result.cheat.dll_updated) {
         cheat_updated = true;
-        state.add_log(" OK ", LogKind::Ok, "inject dll updated");
+        state.add_log(" OK ", LogKind::Ok, "cheat dll updated");
     }
     if (!result.cheat.so_ok) {
         state.add_log(" !! ", LogKind::Error,
-                      "inject lib update failed: " + detail::short_text(result.cheat.so_error, 30));
+                      "cheat lib update failed: " + detail::short_text(result.cheat.so_error, 30));
     } else if (result.cheat.so_updated) {
         cheat_updated = true;
-        state.add_log(" OK ", LogKind::Ok, "inject library updated");
+        state.add_log(" OK ", LogKind::Ok, "cheat library updated");
     }
     state.cheat_outdated =
         updater::versions_differ(manifest.cheat_version, state.local_cheat_version);
 
-    // --- icons ------------------------------------------------------------
-    bool icon_updated = false;
-    if (!result.icon.ok) {
-        state.add_log(" !! ", LogKind::Error,
-                      "icon update failed: " + detail::short_text(result.icon.error, 40));
-    } else if (result.icon.updated) {
-        icon_updated = true;
-        state.add_log(" OK ", LogKind::Ok, "icons updated");
+    // Injector/app and icons are intentionally not changed.
+    const bool restart_needed = false;
+    if (result.ok) {
+        state.add_log(" OK ", LogKind::Ok, "cheat files synced from release");
     }
 
-    const bool restart_needed = app_installed || cheat_updated || icon_updated;
-    if (restart_needed) {
-        state.add_log(" .. ", LogKind::Info, "restarting x3d...");
-    } else if (result.ok) {
-        state.add_log(" OK ", LogKind::Ok, "x3d + cheat up to date");
-    }
-
-    state.outdated = state.app_outdated || state.cheat_outdated;
+    state.outdated = state.cheat_outdated;
     state.finish_update(result.ok);
+    (void)cheat_updated;
     return restart_needed;
 }
 

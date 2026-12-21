@@ -1,6 +1,6 @@
 {
-  "version": "v0.9.4",
-  "cheat_version": "v0.9.4",
+  "version": "v0.9.5",
+  "cheat_version": "v0.9.5",
   "windows_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.exe",
   "windows_dll_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.dll",
   "linux_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat",
@@ -9,5 +9,5 @@
   "linux_app_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d-linux",
   "windows_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.ico",
   "linux_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.png",
-  "notes": "v0.9.4: x3d startup checks ONLY the latest GitHub release manifest (releases/latest/download/version.json; cs2-dumper offset check removed from the injector, cs2-cheat still refreshes offsets itself on launch). If the release version differs from the injector version or local cheat_version.txt, x3d automatically downloads and replaces all cheat files from that release (cs2-cheat binary, cs2-cheat.so / cs2-cheat.dll, x3d app, icons, cheat_version.txt) and restarts, instead of only showing OUTDATED. UPDATE button performs the same sync manually. Version comparison uses exact mismatch (leading v ignored)."
+  "notes": "v0.9.5: startup cs2-dumper offset check restored in x3d. Release auto-update is limited to cheat files only: if release cheat_version differs from local cheat_version.txt, x3d downloads and replaces cs2-cheat, cs2-cheat.so (Linux) / cs2-cheat.dll (Windows) and cheat_version.txt; x3d itself, installers, icons, injection logic and the dumper check are NOT modified. UPDATE button performs the same cheat-only sync. Backup of v0.9.4 saved as x3d-backup-v0.9.4-20261221.tar.gz and git branch backup/v0.9.4."
 }

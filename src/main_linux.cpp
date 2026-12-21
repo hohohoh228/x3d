@@ -389,7 +389,7 @@ void update_ui(Ui* ui) {
     if (st.outdated) {
         gtk_style_context_add_class(meta_css, "meta-alert");
         gtk_widget_set_tooltip_text(ui->meta_label,
-                                    "Release version differs from the installed one. Updating all cheat files from the latest GitHub release...");
+                                    "Cheat version differs from the latest GitHub release. Syncing cheat files (injector stays unchanged)...");
     } else {
         gtk_widget_set_tooltip_text(ui->meta_label, nullptr);
     }
@@ -575,7 +575,7 @@ gboolean on_cursor_tick(gpointer data) {
         x3d::StartupCheckResult result;
         if (x3d::poll_job(ui->check_job, result)) {
             ui->check_job.reset();
-            const bool release_differs = result.update.ok && result.update.outdated;
+            const bool release_differs = result.update.ok && result.update.cheat_outdated;
             x3d::apply_startup_check(ui->state, result);
             if (!ui->auto_update_attempted && release_differs && !ui->state.busy() &&
                 !ui->restart_pending) {

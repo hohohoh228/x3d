@@ -711,7 +711,7 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                     x3d::StartupCheckResult result;
                     if (x3d::poll_job(g_ui.check_job, result)) {
                         g_ui.check_job.reset();
-                        const bool release_differs = result.update.ok && result.update.outdated;
+                        const bool release_differs = result.update.ok && result.update.cheat_outdated;
                         x3d::apply_startup_check(g_ui.state, result);
                         if (!g_ui.auto_update_attempted && release_differs &&
                             !g_ui.state.busy() && !g_ui.restart_pending) {
