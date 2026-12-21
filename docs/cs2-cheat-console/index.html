@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>x3d://cs2 — Cheat Console</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="viewport" id="viewport">
+  <div class="stage" id="stage">
+    <div class="console opening" id="console" role="application" aria-label="x3d CS2 cheat console">
+      <!-- ============================== TOP BAR ============================== -->
+      <header class="topbar">
+        <div class="brand" aria-label="x3d CS2 cheat console">x3d://cs2</div>
+        <div class="match" aria-label="Match status">
+          <span>ROUND 3</span><span class="dot">·</span><span>2–1</span><span class="dot">·</span><span class="timer" id="match-timer">01:24</span>
+        </div>
+        <div class="top-status">
+          <div class="team-tag"><span class="team-sq" aria-hidden="true"></span> TEAM T · 87 HP</div>
+          <div class="team-tag"><span class="team-sq" aria-hidden="true"></span> CONNECTED · 180 FPS · 27ms</div>
+        </div>
+        <button class="close-btn" id="close-console" type="button" aria-label="Close console">[X]</button>
+      </header>
+
+      <!-- ============================== BODY ============================== -->
+      <div class="body">
+        <!-- LEFT RAIL -->
+        <nav class="rail" aria-label="Command sections">
+          <div class="rail-caption"><span class="prompt">&gt;</span> COMMAND INDEX</div>
+          <div class="tabs" id="tabs" role="tablist" aria-orientation="vertical"></div>
+          <div class="rail-foot">
+            <div><span class="square filled" aria-hidden="true"></span> x3d v0.8.0</div>
+            <div class="rail-foot-dim">OFFSETS 2026-12-08</div>
+          </div>
+        </nav>
+
+        <!-- MAIN -->
+        <main class="main">
+          <div class="search-row">
+            <label class="search-wrap" for="search-input">
+              <span class="search-prompt" aria-hidden="true">&gt;</span>
+              <span class="search-input-box">
+                <input id="search-input" class="search-input" type="text" autocomplete="off" spellcheck="false" placeholder="search_" aria-label="Search modules">
+                <span class="block-cursor" id="search-cursor" aria-hidden="true"></span>
+                <span class="measure" id="search-measure" aria-hidden="true"></span>
+              </span>
+            </label>
+            <div class="search-hints" aria-hidden="true">↑↓ SELECT · ENTER TOGGLE · + OPTIONS</div>
+          </div>
+
+          <div class="section-head">
+            <h1 class="section-title"><span class="prompt">&gt; </span><span id="section-title-text">VISION</span><span class="type-caret" id="type-caret" aria-hidden="true"></span></h1>
+            <div class="section-meta" id="section-meta">6 ABILITIES · 3 ACTIVE</div>
+          </div>
+
+          <div class="cards" id="cards" aria-live="polite"></div>
+        </main>
+
+        <!-- RIGHT PANEL -->
+        <aside class="right-panel" aria-label="Loadout summary">
+          <section class="panel-section" id="budget-section">
+            <div class="panel-title"><span class="prompt">&gt;</span> PAYLOAD BUDGET</div>
+            <div class="budget-row">
+              <div class="budget-blocks" id="budget-blocks" aria-hidden="true"></div>
+              <div class="budget-count" id="budget-count">5/8</div>
+            </div>
+            <div class="budget-caption">MODULE POINTS USED</div>
+            <div class="budget-warning" id="budget-warning" role="status" aria-live="polite"></div>
+          </section>
+
+          <section class="panel-section">
+            <div class="panel-title"><span class="prompt">&gt;</span> ACTIVE MODULES</div>
+            <div class="teammate-head">
+              <span class="teammate-id">LOCAL OVERLAY</span>
+              <span class="teammate-sync" id="active-module-count">4 ACTIVE</span>
+            </div>
+            <ul class="teammate-list" id="active-modules"></ul>
+          </section>
+
+          <section class="panel-section profiles-section">
+            <div class="panel-title"><span class="prompt">&gt;</span> PROFILES</div>
+            <div class="profiles" id="profiles"></div>
+            <div class="profile-actions">
+              <button type="button" class="mini-btn" id="profile-save">[S] SAVE</button>
+              <button type="button" class="mini-btn" id="profile-load">[L] LOAD</button>
+            </div>
+          </section>
+
+          <section class="panel-section input-map">
+            <div class="panel-title"><span class="prompt">&gt;</span> INPUT MAP</div>
+            <div class="input-row"><span class="keycap">[D-PAD]</span> select</div>
+            <div class="input-row"><span class="keycap">[A]</span> toggle · <span class="keycap">[X]</span> options</div>
+            <div class="input-row"><span class="keycap">[LB/RB]</span> tabs · <span class="keycap">[B]</span> close</div>
+            <div class="input-row"><span class="keycap">[1-5]</span> profile · <span class="keycap">[S]</span> save</div>
+          </section>
+        </aside>
+      </div>
+
+      <!-- ============================== BOTTOM BAR ============================== -->
+      <footer class="bottombar">
+        <div class="keybinds">
+          <span><kbd class="keycap">[INSERT]</kbd> menu</span>
+          <span><kbd class="keycap">[ESC]</kbd> close</span>
+          <span><kbd class="keycap">[END]</kbd> panic</span>
+          <span><kbd class="keycap">[↑↓]</kbd> select</span>
+          <span><kbd class="keycap">[ENTER]</kbd> toggle</span>
+        </div>
+        <div class="event-log" aria-live="polite" aria-label="Event log">
+          <div class="ticker" id="event-ticker"></div>
+        </div>
+      </footer>
+
+      <!-- Hover tooltip -->
+      <div class="tooltip" id="tooltip" role="tooltip">
+        <div class="tooltip-kicker"><span class="prompt">&gt;</span> COUNTERPLAY</div>
+        <div class="tooltip-title" id="tooltip-title"></div>
+        <div class="tooltip-body" id="tooltip-body"></div>
+      </div>
+    </div>
+
+    <!-- Closed overlay -->
+    <div class="closed-screen" id="closed-screen" hidden>
+      <div class="closed-box">
+        <div class="closed-title" id="closed-title"><span class="prompt">&gt;</span> CONSOLE CLOSED</div>
+        <div class="closed-hint">PRESS <kbd class="keycap">[INSERT]</kbd> OR <kbd class="keycap">[ESC]</kbd> TO REOPEN</div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>x3d://cs2 — Style Guide</title>
+<link rel="stylesheet" href="style-guide.css">
+</head>
+<body>
+<div class="guide" id="guide">
+  <header class="g-head">
+    <div class="g-brand">x3d://cs2 <span class="g-slash">/</span> STYLE GUIDE</div>
+    <div class="g-sub"><span class="prompt">&gt;</span> RED TERMINAL / SYSTEM BREACH · CS2 CHEAT CONSOLE UI</div>
+  </header>
+
+  <section class="g-section">
+    <h2 class="g-title"><span class="prompt">&gt; </span>01 COLOUR TOKENS</h2>
+    <div class="tokens">
+      <div class="token">
+        <div class="token-swatch" style="background:#07040A;border-color:#3A0F12"></div>
+        <div class="token-body"><div class="token-name">--bg</div><div class="token-hex">#07040A</div><div class="token-role">app background · base surface</div></div>
+      </div>
+      <div class="token">
+        <div class="token-swatch" style="background:#120809;border-color:#3A0F12"></div>
+        <div class="token-body"><div class="token-name">--panel</div><div class="token-hex">#120809</div><div class="token-role">bars, panels, cards · 1px border</div></div>
+      </div>
+      <div class="token">
+        <div class="token-swatch" style="background:#3A0F12;border-color:#8C1520"></div>
+        <div class="token-body"><div class="token-name">--border</div><div class="token-hex">#3A0F12</div><div class="token-role">1px panel &amp; card borders</div></div>
+      </div>
+      <div class="token">
+        <div class="token-swatch" style="background:#FF2E3B;border-color:#FFD9DB"></div>
+        <div class="token-body"><div class="token-name">--red-primary</div><div class="token-hex">#FF2E3B</div><div class="token-role">active states · 5.54:1 on bg</div></div>
+      </div>
+      <div class="token">
+        <div class="token-swatch" style="background:#8C1520;border-color:#FF2E3B"></div>
+        <div class="token-body"><div class="token-name">--red-deep</div><div class="token-hex">#8C1520</div><div class="token-role">inactive borders, fills · non-text</div></div>
+      </div>
+      <div class="token">
+        <div class="token-swatch" style="background:#FFD9DB;border-color:#FF2E3B"></div>
+        <div class="token-body"><div class="token-name">--text-main</div><div class="token-hex">#FFD9DB</div><div class="token-role">soft red-white · 15.72:1 on bg</div></div>
+      </div>
+      <div class="token">
+        <div class="token-swatch" style="background:#B08C90;border-color:#7A4A4E"></div>
+        <div class="token-body"><div class="token-name">--hint-text</div><div class="token-hex">#B08C90</div><div class="token-role">hint text · 6.79:1 on bg</div></div>
+      </div>
+      <div class="token">
+        <div class="token-swatch" style="background:#7A4A4E;border-color:#FF2E3B"></div>
+        <div class="token-body"><div class="token-name">--hint-decor</div><div class="token-hex">#7A4A4E</div><div class="token-role">spec dim red-grey · decorative only</div></div>
+      </div>
+      <div class="token">
+        <div class="token-swatch" style="background:#FFB547;border-color:#FFD9DB"></div>
+        <div class="token-body"><div class="token-name">--amber</div><div class="token-hex">#FFB547</div><div class="token-role">cooldowns &amp; warnings only · 11.60:1</div></div>
+      </div>
+      <div class="token token-note">
+        <div class="token-note-title">ACCESSIBILITY NOTE</div>
+        <div class="token-note-body">The brief's hint token <span class="mono">#7A4A4E</span> measures 2.8:1 on <span class="mono">#07040A</span>, below WCAG AA 4.5:1. It is retained for decorative glyphs/dividers; hint <em>text</em> is lifted to <span class="mono">#B08C90</span> (6.79:1). Inverted active tab text: <span class="mono">#07040A</span> on <span class="mono">#FF2E3B</span> = 5.54:1.</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="g-section">
+    <h2 class="g-title"><span class="prompt">&gt; </span>02 TYPOGRAPHY &amp; SPACING</h2>
+    <div class="type-grid">
+      <div class="type-card">
+        <div class="type-meta">SECTION TITLE · 18PX · 700 · CAPS · 0.12EM</div>
+        <div class="type-demo type-title"><span class="prompt">&gt; </span>VISION</div>
+        <div class="type-spec">JetBrains Mono · line-height 24px · "&gt; " prompt</div>
+      </div>
+      <div class="type-card">
+        <div class="type-meta">LABEL / CARD NAME · 14PX · 700 · CAPS · 0.05EM</div>
+        <div class="type-demo type-label">BOX_ESP</div>
+        <div class="type-spec">JetBrains Mono · line-height 20px · active titles get subtle red glow</div>
+      </div>
+      <div class="type-card">
+        <div class="type-meta">HINT / BODY COPY · 11PX · 400–500</div>
+        <div class="type-demo type-hint">Draw a tight hitbox box around enemy players.</div>
+        <div class="type-spec">JetBrains Mono · line-height 16px · no "//" on rows, no dotted leaders</div>
+      </div>
+      <div class="type-card spacing-card">
+        <div class="type-meta">SPACING SCALE · 4 / 8 / 12 / 16 / 24 PX</div>
+        <div class="spacing-bars">
+          <div class="spacing-item"><i style="width:4px"></i><span>4</span></div>
+          <div class="spacing-item"><i style="width:8px"></i><span>8</span></div>
+          <div class="spacing-item"><i style="width:12px"></i><span>12</span></div>
+          <div class="spacing-item"><i style="width:16px"></i><span>16</span></div>
+          <div class="spacing-item"><i style="width:24px"></i><span>24</span></div>
+        </div>
+        <div class="type-spec">Used for gaps, padding, grid gutters and rail rhythm.</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="g-section">
+    <h2 class="g-title"><span class="prompt">&gt; </span>03 COMPONENT STATES</h2>
+    <div class="states-grid">
+      <!-- toggle states -->
+      <div class="state-card">
+        <div class="state-caption">TOGGLE · DEFAULT / OFF</div>
+        <div class="state-row">
+          <button class="sg-toggle" type="button">[OFF]</button>
+          <div class="state-desc"><strong>Default</strong><br>Border <span class="mono">#8C1520</span>, hint text, hollow bracket shape.</div>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="state-caption">TOGGLE · HOVER</div>
+        <div class="state-row">
+          <button class="sg-toggle hover" type="button">[OFF]</button>
+          <div class="state-desc"><strong>Hover</strong><br>Border snaps to primary red; subtle red wash. 100ms.</div>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="state-caption">TOGGLE · ACTIVE / ON</div>
+        <div class="state-row">
+          <button class="sg-toggle on" type="button">[ ON ]</button>
+          <div class="state-desc"><strong>Active</strong><br>Primary red border/text + glow; red wash; pressed state scales 0.95.</div>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="state-caption">TOGGLE · DISABLED / LOCKED</div>
+        <div class="state-row">
+          <button class="sg-toggle disabled" type="button" aria-disabled="true">[OFF]</button>
+          <div class="state-desc"><strong>Disabled</strong><br>Dashed card, <span class="amber">[LOCKED]</span> badge + reason (disabled in this build / insufficient points); text stays 6.6:1.</div>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="state-caption">TOGGLE · COOLDOWN</div>
+        <div class="state-row">
+          <button class="sg-toggle cooling" type="button" aria-disabled="true">[ ON ]</button>
+          <div class="state-desc"><strong>Cooldown</strong><br>Amber border/text + <span class="amber">[ COOLDOWN ]</span> badge, timer &amp; progress bar.</div>
+        </div>
+      </div>
+      <div class="state-card">
+        <div class="state-caption">CARD · ACTIVE + EXPANDED</div>
+        <div class="state-mini-card">
+          <div class="mini-head"><span class="mini-name on">BOX_ESP</span><span class="sg-toggle on small">[ ON ]</span></div>
+          <div class="mini-desc">Draw a tight hitbox box around enemy players.</div>
+          <div class="mini-meta"><span>COST <b>2 PT</b></span><span>OVERHEAD <b>0.4ms</b></span><span class="mini-expand">−</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="g-section">
+    <h2 class="g-title"><span class="prompt">&gt; </span>04 COMPONENT STATES · SECONDARY</h2>
+    <div class="secondary-grid">
+      <div class="state-card">
+        <div class="state-caption">TABS · INACTIVE / HOVER / ACTIVE</div>
+        <div class="mini-tabs">
+          <div class="mini-tab"><span>[01]</span> VISION</div>
+          <div class="mini-tab hover"><span>[02]</span> MOVEMENT</div>
+          <div class="mini-tab active"><span>[03]</span> COMBAT</div>
+        </div>
+        <div class="state-desc">Active tab: solid red bar at left with 8px separation, inverted black-on-red text. Hover: 2px deep-red inner edge.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-caption">SEARCH · IDLE / FOCUS</div>
+        <div class="sg-search"><span class="prompt">&gt;</span> <span class="sg-placeholder">search_</span><span class="sg-cursor"></span></div>
+        <div class="sg-search focus"><span class="prompt">&gt;</span> <span>box</span><span class="sg-cursor"></span></div>
+        <div class="state-desc">Blinking 8×16px block cursor. Focus adds red border + 1px halo. Arrow keys move selection without leaving the field.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-caption">PAYLOAD BUDGET · BLOCK BAR</div>
+        <div class="sg-budget"><span class="filled">█████</span><span class="empty">░░░</span><span class="sg-count">5/8</span></div>
+        <div class="state-desc">Decorative block characters with an accessible text count. Empty blocks use <span class="mono">#7A4A4E</span>; count uses <span class="mono">#FFD9DB</span>.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-caption">TOOLTIP · HOVER / FOCUS</div>
+        <div class="sg-tooltip">
+          <div class="sg-tip-kicker"><span class="prompt">&gt;</span> COUNTERPLAY</div>
+          <div class="sg-tip-title">BOX_ESP</div>
+          <div class="sg-tip-body">Enemy team sees: nothing on their HUD — boxes are client-side only. On stream: hidden only when STREAM-PROOF is on.</div>
+        </div>
+        <div class="state-desc">Shown on hover and keyboard focus; never blocks pointer events; content states what the enemy team sees.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-caption">KEYCAPS &amp; EVENT LOG</div>
+        <div class="sg-keys"><span class="keycap">[INSERT]</span> menu <span class="keycap">[ESC]</span> close <span class="keycap">[END]</span> panic</div>
+        <div class="sg-log"><span class="prompt">&gt;</span> config loaded · <span class="prompt">&gt;</span> offsets 2026-12-08 · <span class="prompt">&gt;</span> BOX_ESP linked</div>
+        <div class="state-desc">Bracketed keycaps; scrolling event log uses accessible hint text on panel background.</div>
+      </div>
+      <div class="state-card">
+        <div class="state-caption">MOTION &amp; TERMINAL DETAILS</div>
+        <div class="motion-list">
+          <div><b>100ms</b> toggle snap</div>
+          <div><b>120ms</b> inline "+" expand (ClipRect)</div>
+          <div><b>130ms</b> panel-open glitch flicker</div>
+          <div><b>24ms/char</b> section title typewriter</div>
+          <div><b>4%</b> CRT scanlines behind content</div>
+        </div>
+        <div class="state-desc">Effects are capped under 150ms and disabled under <span class="mono">prefers-reduced-motion</span>.</div>
+      </div>
+    </div>
+  </section>
+
+  <footer class="g-foot">
+    <div><span class="prompt">&gt;</span> KEYBOARD: [↑↓] SELECT · [ENTER] TOGGLE · [+/−] OPTIONS · [←→] TABS · [1–5] PROFILES · [S] SAVE · [/] SEARCH · [INSERT] MENU · [ESC] CLOSE · [END] PANIC</div>
+    <div><span class="prompt">&gt;</span> CONTROLLER: D-PAD NAVIGATE · A TOGGLE · X OPTIONS · LB/RB TABS · B CLOSE · START MENU</div>
+    <div><span class="prompt">&gt;</span> STATES ALWAYS SHOWN BY TEXT + SHAPE + COLOUR · MINIMUM 4.5:1 FOR ALL TEXT</div>
+  </footer>
+</div>
+</body>
+</html>
