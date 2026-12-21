@@ -25,8 +25,7 @@ void start_cheat() {
 } // namespace
 
 __attribute__((constructor)) static void x3d_library_constructor() {
-    // ВРЕМЕННО ОТКЛЮЧЕНО ДЛЯ ТЕСТА
-    // start_cheat();
+    start_cheat();
 }
 
 __attribute__((destructor)) static void x3d_library_destructor() {

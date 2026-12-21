@@ -70,7 +70,7 @@ banner() {
     printf '%s\n' "${R}   ██╔██╗   ╚═══██╗██║  ██║${N}"
     printf '%s\n' "${R}  ██╔╝ ██╗ ██████╔╝██████╔╝${N}"
     printf '%s\n' "${R}  ╚═╝  ╚═╝ ╚═════╝ ╚═════╝${N}"
-    printf '  %s\n\n' "${D}x3d installer // linux x86_64 // v0.9.6${N}"
+    printf '  %s\n\n' "${D}x3d installer // linux x86_64 // v0.9.7${N}"
 }
 
 step_ok() { printf '  %s[ OK ]%s %s\n' "$R" "$N" "$1"; }
@@ -169,7 +169,7 @@ step_ok "installed injector -> $BIN_PATH"
 
 if [ -f "$TMP_ROOT/cs2-cheat" ]; then
     install -m 0755 "$TMP_ROOT/cs2-cheat" "$CHEAT_PATH"
-    printf 'v0.9.6\n' > "$VERSION_FILE"
+    printf 'v0.9.7\n' > "$VERSION_FILE"
     step_ok "installed cheat    -> $CHEAT_PATH"
 else
     step_warn "payload does not contain cs2-cheat; cheat binary skipped"
