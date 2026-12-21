@@ -19,6 +19,7 @@
 #include <cmath>
 #include <condition_variable>
 #include <cstdio>
+#include <ctime>
 #include <cstring>
 #include <unistd.h>
 #include <dirent.h>
@@ -179,6 +180,7 @@ struct MenuLayout {
     double min_w = 600;
     double min_h = 400;
     double max_scroll = 0;
+    bool collapsed = false;
     int tab = 0;
     Rect title;
     Rect close;
@@ -186,6 +188,7 @@ struct MenuLayout {
     Rect rail;
     Rect esp_tile;
     Rect gear;
+    Rect search;
     Rect settings_view;
     Rect preview;
     Rect footer;
@@ -194,7 +197,21 @@ struct MenuLayout {
     std::vector<int> row_items;
 };
 
-MenuLayout compute_layout(double res_ui, double avail_w = 0.0, double avail_h = 0.0) {
+std::string lower_copy(const std::string& text) {
+    std::string out = text;
+    for (char& ch : out) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return out;
+}
+
+bool item_matches_search(const cfg::MenuItem& item, const std::string& needle) {
+    if (needle.empty()) return true;
+    if (item.label && lower_copy(item.label).find(needle) != std::string::npos) return true;
+    const std::string option = lower_copy(cfg::item_option_text(item));
+    return !option.empty() && option.find(needle) != std::string::npos;
+}
+
+MenuLayout compute_layout(double res_ui, double avail_w = 0.0, double avail_h = 0.0,
+                          const std::string* search = nullptr) {
     MenuLayout layout;
     const double ui = res_ui * cfg::menu_scale();
     layout.ui = ui;
@@ -202,7 +219,7 @@ MenuLayout compute_layout(double res_ui, double avail_w = 0.0, double avail_h = 
     layout.rail_w = 156.0 * ui;
     layout.tab = cfg::current_tab();
     const double preview_w = 0.0;
-    const double footer_h = 34.0 * ui;
+    const double footer_h = 44.0 * ui;
     const double fscale = std::max(1.0, cfg::font_factor());
     const double rail_min = 150.0 * ui;
 
@@ -234,15 +251,36 @@ MenuLayout compute_layout(double res_ui, double avail_w = 0.0, double avail_h = 
         tab_y += tab_h + tab_gap;
     }
     const double settings_w = std::max(200.0 * ui, w - layout.rail_w - 20.0 * ui);
-    layout.settings_view = Rect{layout.rail_w + 8.0 * ui, layout.header_h + 12.0 * ui,
-                                settings_w, h - layout.header_h - footer_h - 22.0 * ui};
+    const double search_y = layout.header_h + 8.0 * ui;
+    const double search_h = 26.0 * ui;
+    layout.search = Rect{layout.rail_w + 8.0 * ui, search_y, settings_w, search_h};
+    const double view_y = search_y + search_h + 6.0 * ui;
     layout.footer_y = h - footer_h;
+    layout.settings_view = Rect{layout.rail_w + 8.0 * ui, view_y, settings_w,
+                                std::max(40.0 * ui, layout.footer_y - view_y - 6.0 * ui)};
     layout.footer = Rect{layout.rail_w + 8.0 * ui, layout.footer_y,
                          w - layout.rail_w - 18.0 * ui, footer_h};
 
     layout.row_h = std::max(22.0 * ui, 27.0 * ui * fscale);
     layout.rows_start = layout.settings_view.y;
-    layout.row_items = cfg::tab_item_indices(layout.tab);
+    layout.collapsed =
+        cfg::section_collapse.load() && cfg::section_collapsed[layout.tab].load();
+    const std::string needle = search != nullptr ? lower_copy(*search) : std::string();
+    if (layout.collapsed) {
+        layout.row_items.clear();
+    } else if (needle.empty()) {
+        layout.row_items = cfg::tab_item_indices(layout.tab);
+    } else {
+        const std::vector<cfg::MenuItem> all_items = cfg::menu_items();
+        for (const int idx : cfg::tab_item_indices(layout.tab)) {
+            if (idx < 0 || idx >= static_cast<int>(all_items.size())) continue;
+            const cfg::MenuItem& item = all_items[static_cast<std::size_t>(idx)];
+            if (item.kind == cfg::ItemKind::Header) {
+                continue;
+            }
+            if (item_matches_search(item, needle)) layout.row_items.push_back(idx);
+        }
+    }
     for (std::size_t i = 0; i < layout.row_items.size(); ++i) {
         const double y = layout.rows_start + static_cast<double>(i) * layout.row_h;
         layout.rows.push_back(Rect{layout.settings_view.x + 4.0 * ui, y,
@@ -726,8 +764,9 @@ void draw_preview_panel(cairo_t* cr, const MenuLayout& layout) {
 
 void draw_menu(cairo_t* cr, double mx, double my, const MenuLayout& layout,
                const OverlayFrame& frame, int hover_row, int hover_tab, bool hover_gear,
-               bool hover_close, bool hover_panic, bool esp_open, double scroll,
-               const MenuAnim& anim) {
+               bool hover_close, bool hover_panic, bool panic_armed, bool reset_armed,
+               bool esp_open, int hover_search, bool search_editing,
+               const std::string& search_query, double scroll, const MenuAnim& anim) {
     const double ui = layout.ui;
     const double header_h = layout.header_h;
     const double content_x = layout.rail_w;
@@ -814,26 +853,70 @@ void draw_menu(cairo_t* cr, double mx, double my, const MenuLayout& layout,
     cairo_move_to(cr, 0.0, header_h - 0.5);
     cairo_line_to(cr, layout.w, header_h - 0.5);
     cairo_stroke(cr);
-    draw_text_mid(cr, 14.0 * ui, header_h * 0.5, "x3d://cs2  //  esp", 13.0 * ui, false,
-                  kTitleText);
+    {
+        std::string tab_title = cfg::menu_tabs()[layout.tab].label;
+        for (char& ch : tab_title) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        const std::string title = "x3d://cs2  //  " + tab_title;
+        draw_text_mid(cr, 14.0 * ui, header_h * 0.5, title, 15.0 * ui, true, kRedBright);
+        // Connection status + live FPS/ping chip.
+        const bool connected = frame.has_local && frame.pid > 0;
+        const std::string status =
+            std::string(connected ? "CONNECTED" : "DISCONNECTED") +
+            (frame.fps > 0 ? " // " + std::to_string(frame.fps) + " fps" : "") +
+            (frame.ping >= 0 ? " // " + std::to_string(frame.ping) + " ms" : "");
+        set_mono(cr, 15.0 * ui, true);
+        const double title_w = text_width(cr, title);
+        set_mono(cr, 10.0 * ui, true);
+        const double status_w = text_width(cr, status);
+        const double pill_x = 14.0 * ui + title_w + 18.0 * ui;
+        const double pill_w = status_w + 22.0 * ui;
+        const double pill_right = layout.panic.x - 12.0 * ui;
+        if (pill_x + pill_w <= pill_right) {
+            rounded_rect(cr, pill_x, header_h * 0.5 - 9.0 * ui, pill_w, 18.0 * ui, 9.0 * ui);
+            set_color(cr, rgb(14, 6, 8), 0.92);
+            cairo_fill_preserve(cr);
+            set_color(cr, connected ? rgb(0, 150, 80) : rgb(130, 30, 30), 0.75);
+            cairo_set_line_width(cr, 1.0);
+            cairo_stroke(cr);
+            const Rgb st_col = connected ? rgb(0, 230, 118) : rgb(255, 80, 80);
+            cairo_arc(cr, pill_x + 9.0 * ui, header_h * 0.5, 2.2 * ui, 0, 2.0 * kPi);
+            set_color(cr, st_col, 0.95);
+            cairo_fill(cr);
+            draw_text_at(cr, pill_x + 16.0 * ui,
+                         header_h * 0.5 + 3.5 * ui, status);
+            set_color(cr, st_col, 0.92);
+        } else {
+            // Narrow window: keep only the status text clipped before PANIC.
+            const double avail = std::max(0.0, pill_right - pill_x);
+            if (avail > 30.0 * ui) {
+                draw_text_clipped(cr, pill_x, header_h * 0.5,
+                                  (connected ? "● CONNECTED" : "● DISCONNECTED"),
+                                  10.0 * ui, true,
+                                  connected ? rgb(0, 230, 118) : rgb(255, 80, 80), avail);
+            }
+        }
+    }
 
     // Panic button
     {
         const Rect& pb = layout.panic;
-        rounded_rect(cr, pb.x, pb.y, pb.w, pb.h, 2.0 * ui);
-        set_color(cr, hover_panic ? kRed : rgb(40, 6, 6), hover_panic ? 0.92 : 0.95);
+        rounded_rect(cr, pb.x, pb.y, pb.w, pb.h, 12.0 * ui);
+        set_color(cr, hover_panic ? kRed : rgb(44, 7, 10), hover_panic ? 0.95 : 0.95);
         cairo_fill_preserve(cr);
-        set_color(cr, kRed);
-        cairo_set_line_width(cr, 1.0);
+        set_color(cr, panic_armed ? kRedBright : kRed);
+        cairo_set_line_width(cr, panic_armed ? 1.8 : 1.0);
         cairo_stroke(cr);
-        if (hover_panic) stroke_glow(cr, pb.x, pb.y, pb.w, pb.h, kRed, 1.4);
+        if (hover_panic || panic_armed) {
+            stroke_glow(cr, pb.x, pb.y, pb.w, pb.h, kRed, panic_armed ? 1.8 : 1.3);
+        }
         set_mono(cr, 11.0 * ui, true);
         cairo_font_extents_t pfe{};
         cairo_font_extents(cr, &pfe);
-        const double lw = text_width(cr, "PANIC");
+        const char* plabel = panic_armed ? "CONFIRM" : "PANIC";
+        const double lw = text_width(cr, plabel);
         set_color(cr, hover_panic ? kBlack : kRedBright);
         draw_text_at(cr, pb.x + (pb.w - lw) * 0.5,
-                     pb.y + pb.h * 0.5 + (pfe.ascent - pfe.descent) * 0.5, "PANIC");
+                     pb.y + pb.h * 0.5 + (pfe.ascent - pfe.descent) * 0.5, plabel);
     }
     // Close
     if (hover_close) {
@@ -885,17 +968,56 @@ void draw_menu(cairo_t* cr, double mx, double my, const MenuLayout& layout,
                 set_color(cr, kRedLine);
                 cairo_fill(cr);
             }
-            draw_text_mid(cr, tr.x + 12.0 * ui, tr.y + tr.h * 0.5, tabs[i].tag, 10.0 * ui,
-                          true, active ? kRedBright : kRowOff);
+            const Rgb inactive_label = rgb(255, 59, 59);
+            const Rgb inactive_tag = rgb(190, 62, 62);
+            draw_text_mid(cr, tr.x + 12.0 * ui, tr.y + tr.h * 0.5, tabs[i].tag, 10.5 * ui,
+                          true, active ? kRedBright : inactive_tag);
             draw_text_mid(cr, tr.x + 36.0 * ui, tr.y + tr.h * 0.5, tabs[i].label,
-                          11.0 * ui, true, active ? kWhite : kTitleText);
+                          12.0 * ui, true, active ? kWhite : inactive_label);
+            if (cfg::section_collapse.load()) {
+                const bool col = active && cfg::section_collapsed[i].load();
+                const char* arrow = col ? "\xE2\x96\xB6" : "\xE2\x96\xBC";
+                set_mono(cr, 9.0 * ui, true);
+                cairo_font_extents_t afe{};
+                cairo_font_extents(cr, &afe);
+                const double aw = text_width(cr, arrow);
+                set_color(cr, active ? kRedBright : inactive_tag, 0.9);
+                draw_text_at(cr, tr.x + tr.w - 12.0 * ui - aw,
+                             tr.y + tr.h * 0.5 + (afe.ascent - afe.descent) * 0.5, arrow);
+            }
         }
     }
-    draw_text_mid(cr, layout.rail.x + 12.0 * ui, layout.h - 18.0 * ui, "x3d://cs2 menu",
-                  10.0 * ui, false, kFooter);
     (void)hover_gear;
 
     (void)esp_open;
+    // Search bar above the scrollable settings area.
+    {
+        const Rect& sr = layout.search;
+        rounded_rect(cr, sr.x, sr.y, sr.w, sr.h, 4.0 * ui);
+        set_color(cr, rgb(12, 5, 6), 0.95);
+        cairo_fill_preserve(cr);
+        set_color(cr, search_editing ? kRedBright
+                                     : (hover_search ? kRed : kRedLine),
+                      search_editing ? 0.95 : 0.9);
+        cairo_set_line_width(cr, search_editing ? 1.5 : 1.0);
+        cairo_stroke(cr);
+        if (search_editing) {
+            stroke_glow(cr, sr.x, sr.y, sr.w, sr.h, kRed, 0.9);
+        }
+        std::string shown;
+        if (search_editing) {
+            shown = "> " + search_query;
+            if (std::fmod(seconds_now(), 1.0) < 0.55) shown += "_";
+        } else if (!search_query.empty()) {
+            shown = "> " + search_query;
+        } else {
+            shown = "> search settings... (click to type, ESC clears)";
+        }
+        const Rgb col = search_query.empty() && !search_editing ? kDim : kWhite;
+        draw_text_clipped(cr, sr.x + 10.0 * ui, sr.y + sr.h * 0.5, shown,
+                          std::min(12.0 * ui, sr.h * 0.48), false, col,
+                          sr.w - 20.0 * ui);
+    }
     {
         const Rect& sv = layout.settings_view;
         rounded_rect(cr, sv.x, sv.y, sv.w, sv.h, 4.0 * ui);
@@ -908,7 +1030,15 @@ void draw_menu(cairo_t* cr, double mx, double my, const MenuLayout& layout,
         cairo_rectangle(cr, sv.x + 2.0, sv.y + 2.0, sv.w - 4.0, sv.h - 4.0);
         cairo_clip(cr);
         const auto items = cfg::menu_items();
-        const double row_px = std::min(14.0 * ui, layout.row_h * 0.50);
+        const double row_px = std::min(13.0 * ui, layout.row_h * 0.50);
+        if (layout.collapsed) {
+            draw_text_mid(cr, sv.x + 24.0 * ui, sv.y + 40.0 * ui,
+                          "// section collapsed - click the section tab to expand",
+                          12.0 * ui, false, kFooter);
+        } else if (layout.row_items.empty()) {
+            draw_text_mid(cr, sv.x + 24.0 * ui, sv.y + 40.0 * ui,
+                          "// no settings match your search", 12.0 * ui, false, kFooter);
+        }
         for (std::size_t i = 0; i < layout.rows.size(); ++i) {
             const Rect base = layout.rows[i];
             const Rect row{base.x, base.y - scroll, base.w, base.h};
@@ -917,9 +1047,10 @@ void draw_menu(cairo_t* cr, double mx, double my, const MenuLayout& layout,
             if (idx < 0 || idx >= static_cast<int>(items.size())) continue;
             const cfg::MenuItem& item = items[static_cast<std::size_t>(idx)];
             const bool is_header = item.kind == cfg::ItemKind::Header;
+            const bool dimmed = cfg::item_is_dimmed(item);
             if (is_header) {
-                draw_text_mid(cr, row.x + 8.0 * ui, row.y + row.h * 0.5, item.label, 11.0 * ui,
-                              true, kRedBright);
+                draw_text_mid(cr, row.x + 8.0 * ui, row.y + row.h * 0.5, item.label,
+                              12.0 * ui, true, kRedBright);
                 cairo_set_line_width(cr, 1.0);
                 set_color(cr, kRedLine, 0.8);
                 cairo_move_to(cr, row.x, row.y + row.h - 2.0 * ui);
@@ -951,40 +1082,106 @@ void draw_menu(cairo_t* cr, double mx, double my, const MenuLayout& layout,
                 const double track_y = row.y + row.h * 0.5;
                 draw_text_clipped(cr, row.x + 10.0 * ui, track_y, item.label, row_px, false,
                                   kWhite, label_gap - 16.0 * ui);
-                set_color(cr, kRedLine, 0.95);
-                cairo_rectangle(cr, track_x, track_y - 2.0 * ui, track_w, 4.0 * ui);
+                const double th = 4.0 * ui;
+                rounded_rect(cr, track_x, track_y - th, track_w, th * 2.0, th);
+                set_color(cr, rgb(28, 14, 16), 0.98);
                 cairo_fill(cr);
                 const double fill = cfg::item_slider_fraction(item);
-                set_color(cr, kRed);
-                cairo_rectangle(cr, track_x, track_y - 2.0 * ui, track_w * fill, 4.0 * ui);
-                cairo_fill(cr);
+                if (fill > 0.001) {
+                    const double fw = std::max(th * 2.0, track_w * fill);
+                    cairo_pattern_t* grad = cairo_pattern_create_linear(track_x, 0.0,
+                                                                        track_x + fw, 0.0);
+                    const Rgb fill_col = dimmed ? Rgb{kRed.r * 0.35, kRed.g * 0.35, kRed.b * 0.35}
+                                                : kRed;
+                    cairo_pattern_add_color_stop_rgba(grad, 0.0, fill_col.r * 0.55,
+                                                      fill_col.g * 0.55, fill_col.b * 0.55,
+                                                      0.95);
+                    cairo_pattern_add_color_stop_rgba(grad, 1.0, fill_col.r, fill_col.g,
+                                                      fill_col.b, 1.0);
+                    cairo_set_source(cr, grad);
+                    rounded_rect(cr, track_x, track_y - th, fw, th * 2.0, th);
+                    cairo_fill(cr);
+                    cairo_pattern_destroy(grad);
+                }
                 const double kx = track_x + track_w * fill;
-                cairo_arc(cr, kx, track_y, 5.0 * ui, 0.0, 6.283185307179586);
-                set_color(cr, kRed, 0.18);
-                cairo_fill(cr);
-                cairo_arc(cr, kx, track_y, 3.2 * ui, 0.0, 6.283185307179586);
-                set_color(cr, kRedBright);
+                const Rgb knob_col = dimmed ? Rgb{kRed.r * 0.4, kRed.g * 0.4, kRed.b * 0.4}
+                                            : kRed;
+                for (int gi = 3; gi >= 1; --gi) {
+                    cairo_arc(cr, kx, track_y, (5.0 + gi * 1.8) * ui, 0.0, 6.283185307179586);
+                    set_color(cr, knob_col, (hover ? 0.16 : 0.10) * (dimmed ? 0.3 : 1.0));
+                    cairo_fill(cr);
+                }
+                cairo_arc(cr, kx, track_y, 5.4 * ui, 0.0, 6.283185307179586);
+                set_color(cr, dimmed ? rgb(90, 30, 30) : kRedBright);
+                cairo_fill_preserve(cr);
+                set_color(cr, hover ? rgb(255, 150, 150) : kRed, 0.95);
+                cairo_set_line_width(cr, hover ? 2.0 * ui : 1.5 * ui);
+                cairo_stroke(cr);
+                cairo_arc(cr, kx, track_y, 2.1 * ui, 0.0, 6.283185307179586);
+                set_color(cr, rgb(255, 226, 230));
                 cairo_fill(cr);
                 const std::string opt = cfg::item_option_text(item);
                 set_mono(cr, std::min(12.0 * ui, row.h * 0.46), true);
                 const double ow = text_width(cr, opt);
-                set_color(cr, kRedBright);
+                set_color(cr, dimmed ? rgb(120, 55, 55) : kRedBright);
                 draw_text_at(cr, row.x + row.w - 8.0 * ui - ow, track_y + 4.5 * ui, opt);
             } else {
-                const char* check = cfg::item_check_text(item);
                 const double cb_x = row.x + 10.0 * ui;
                 const double cb_y = row.y + row.h * 0.5;
-                if (check[0] != '\0') {
-                    set_mono(cr, row_px, true);
-                    cairo_font_extents_t cfe{};
-                    cairo_font_extents(cr, &cfe);
-                    set_color(cr, on ? kRedBright : kRowOff);
-                    draw_text_at(cr, cb_x, cb_y + (cfe.ascent - cfe.descent) * 0.5, check);
+                if (item.kind == cfg::ItemKind::Toggle) {
+                    const double s = 12.0 * ui;
+                    const double bx = cb_x + 1.0 * ui, by = cb_y - s * 0.5;
+                    if (on) {
+                        for (int gi = 3; gi >= 1; --gi) {
+                            rounded_rect(cr, bx - gi * 1.5 * ui, by - gi * 1.5 * ui,
+                                         s + gi * 3.0 * ui, s + gi * 3.0 * ui, 3.0 * ui);
+                            set_color(cr, kRed, 0.10);
+                            cairo_fill(cr);
+                        }
+                        rounded_rect(cr, bx, by, s, s, 2.5 * ui);
+                        set_color(cr, kRed);
+                        cairo_fill_preserve(cr);
+                        set_color(cr, kRedBright);
+                        cairo_set_line_width(cr, 1.0);
+                        cairo_stroke(cr);
+                        cairo_set_line_width(cr, 1.8 * ui);
+                        set_color(cr, rgb(8, 4, 4));
+                        cairo_move_to(cr, bx + 2.8 * ui, by + s * 0.52);
+                        cairo_line_to(cr, bx + s * 0.43, by + s * 0.76);
+                        cairo_line_to(cr, bx + s * 0.78, by + s * 0.24);
+                        cairo_stroke(cr);
+                    } else {
+                        rounded_rect(cr, bx, by, s, s, 2.5 * ui);
+                        set_color(cr, rgb(16, 8, 10), 0.95);
+                        cairo_fill_preserve(cr);
+                        set_color(cr, hover ? rgb(255, 90, 90) : rgb(125, 48, 48));
+                        cairo_set_line_width(cr, 1.2 * ui);
+                        cairo_stroke(cr);
+                    }
+                } else {
+                    const char* check = cfg::item_check_text(item);
+                    if (check[0] != '\0') {
+                        set_mono(cr, row_px, true);
+                        cairo_font_extents_t cfe{};
+                        cairo_font_extents(cr, &cfe);
+                        set_color(cr, on ? kRedBright : rgb(200, 70, 70));
+                        draw_text_at(cr, cb_x, cb_y + (cfe.ascent - cfe.descent) * 0.5, check);
+                    }
                 }
                 double label_max = row.w - 70.0 * ui;
                 if (choice) label_max = std::max(40.0, row.w * 0.52 - 60.0 * ui);
-                draw_text_clipped(cr, row.x + 46.0 * ui, cb_y, item.label, row_px, false,
-                                  on ? kWhite : kLabelOff, label_max);
+                std::string row_label = item.label ? item.label : "";
+                if (item.kind == cfg::ItemKind::Action) {
+                    if (panic_armed && row_label.find("PANIC") != std::string::npos) {
+                        row_label = "CONFIRM // PANIC";
+                    } else if (reset_armed && row_label.find("RESET") != std::string::npos) {
+                        row_label = "CONFIRM // RESET";
+                    }
+                }
+                const Rgb label_col = dimmed ? rgb(110, 55, 55)
+                                             : (on ? kWhite : kLabelOff);
+                draw_text_clipped(cr, row.x + 46.0 * ui, cb_y, row_label, row_px, false,
+                                  label_col, label_max);
                 if (choice) {
                     const std::string opt = cfg::item_option_text(item);
                     set_mono(cr, std::min(12.0 * ui, row.h * 0.46), true);
@@ -1011,16 +1208,47 @@ void draw_menu(cairo_t* cr, double mx, double my, const MenuLayout& layout,
         }
     }
 
-    // Footer
+    // Footer: key hints + brand on the first row, live diagnostics + event log
+    // on the second row.
     cairo_set_line_width(cr, 1.0);
     set_color(cr, kRedLine);
     cairo_move_to(cr, content_x + 12.0 * ui, layout.footer_y + 0.5);
     cairo_line_to(cr, layout.w - 12.0 * ui, layout.footer_y + 0.5);
     cairo_stroke(cr);
-    draw_text_mid(cr, content_x + 14.0 * ui, layout.footer_y + 17.0 * ui,
-                  "INSERT // menu   ESC // close   END // panic   wheel // scroll",
-                  11.0 * ui, false, kFooter);
-    (void)frame;
+    draw_text_mid(cr, content_x + 14.0 * ui, layout.footer_y + 12.0 * ui,
+                  "INSERT // menu   ESC // close   END // panic", 10.5 * ui, false,
+                  kFooter);
+    {
+        const std::string brand = "x3d://cs2 menu  //  " +
+                                  (frame.version.empty() ? std::string(cfg::kVersion)
+                                                         : frame.version);
+        set_mono(cr, 10.0 * ui, true);
+        const double bw = text_width(cr, brand);
+        draw_text_at(cr, layout.w - 14.0 * ui - bw, layout.footer_y + 15.5 * ui, brand);
+        set_color(cr, kRedBright, 0.9);
+    }
+    const bool connected = frame.has_local && frame.pid > 0;
+    unsigned up_s = static_cast<unsigned>(std::max(0.0, frame.uptime_s));
+    std::string off_short = frame.offsets_time.empty() ? std::string("n/a") : frame.offsets_time;
+    if (off_short.size() > 10) off_short.resize(10);
+    char diag[256];
+    std::snprintf(diag, sizeof(diag),
+                  "off %s // api %s // up %02u:%02u // ent %d // %s%s",
+                  off_short.c_str(),
+                  frame.api_ok ? "ok" : (frame.offsets_cached ? "cached" : "down"),
+                  (up_s / 60u) % 100u, up_s % 60u, frame.entities,
+                  connected ? "connected" : "waiting",
+                  cfg::stream_proof.load() ? " // SP" : "");
+    const double footer_content_w = layout.w - content_x - 28.0 * ui;
+    const double half_w = footer_content_w * 0.5 - 6.0 * ui;
+    const std::string ev = "LOG // " + cfg::event_line();
+    draw_text_clipped(cr, content_x + 14.0 * ui, layout.footer_y + 29.0 * ui, ev,
+                      9.0 * ui, false, kFooter, half_w);
+    set_mono(cr, 9.0 * ui, false);
+    const double diag_w = std::min(text_width(cr, diag), half_w);
+    draw_text_clipped(cr, layout.w - 14.0 * ui - diag_w, layout.footer_y + 29.0 * ui,
+                      diag, 9.0 * ui, false,
+                      frame.api_ok ? rgb(0, 190, 100) : kDim, diag_w + 4.0 * ui);
     (void)content_w;
     cairo_restore(cr);
 }
@@ -1031,19 +1259,103 @@ std::string watermark_line(const OverlayFrame& frame) {
         if (!line.empty()) line += " // ";
         line += text;
     };
-    if (frame.has_local) part(std::to_string(frame.local_health) + " hp");
     if (cfg::show_fps.load()) part(std::to_string(frame.fps) + " fps");
     if (cfg::watermark_ping.load()) {
         part(frame.ping >= 0 ? std::to_string(frame.ping) + " ms" : "-- ms");
+    }
+    {
+        const std::time_t now = std::time(nullptr);
+        std::tm tmv{};
+#if defined(_WIN32)
+        localtime_s(&tmv, &now);
+#else
+        localtime_r(&now, &tmv);
+#endif
+        char tbuf[16];
+        std::snprintf(tbuf, sizeof(tbuf), "%02d:%02d", tmv.tm_hour, tmv.tm_min);
+        part(tbuf);
     }
     if (cfg::watermark_speed.load() && cfg::speedometer.load() && frame.speed >= 0.0f) {
         char buf[32];
         std::snprintf(buf, sizeof(buf), "%.0f u/s", static_cast<double>(frame.speed));
         part(buf);
     }
-    part(cfg::esp_enabled.load() ? "esp on" : "esp off");
-    part("INSERT // menu");
+    if (cfg::watermark_version.load()) {
+        part(frame.version.empty() ? std::string(cfg::kVersion) : frame.version);
+    }
     return line;
+}
+
+std::string active_features_line() {
+    std::string line;
+    auto part = [&line](const char* name, bool on) {
+        if (!line.empty()) line += "  |  ";
+        line += name;
+        line += on ? ": ON" : ": OFF";
+    };
+    part("ESP", cfg::esp_enabled.load());
+    part("WATERMARK", cfg::watermark.load());
+    part("KEY PANEL", cfg::key_panel.load());
+    part("CROSSHAIR", cfg::esp_crosshair.load());
+    if (cfg::stream_proof.load()) line += "  |  STREAM-PROOF";
+    return line;
+}
+
+constexpr double kFeaturePlateH = 22.0;
+constexpr double kKeybindPlateH = 66.0;
+constexpr double kKeybindPlateW = 150.0;
+
+void active_features_bounds(cairo_t* cr, double sw, double sh, double ui, double& x,
+                            double& y, double& w, double& h) {
+    const std::string line = active_features_line();
+    set_mono(cr, 10.0 * ui, true);
+    w = text_width(cr, line) + 22.0 * ui;
+    h = kFeaturePlateH * ui;
+    x = std::round((sw - w) * 0.5);
+    y = std::round(sh - 12.0 * ui - h);
+}
+
+void draw_active_features(cairo_t* cr, double sw, double sh, double ui) {
+    if (!cfg::show_active_features.load()) return;
+    double x = 0.0, y = 0.0, w = 0.0, h = 0.0;
+    active_features_bounds(cr, sw, sh, ui, x, y, w, h);
+    const double op = cfg::watermark_opacity();
+    rounded_rect(cr, x, y, w, h, 4.0 * ui);
+    set_color(cr, rgb(8, 3, 3), 0.72 * op);
+    cairo_fill_preserve(cr);
+    cairo_set_line_width(cr, 1.0);
+    set_color(cr, kRed, 0.70 * op);
+    cairo_stroke(cr);
+    draw_text_mid(cr, x + 11.0 * ui, y + h * 0.5, active_features_line(), 10.0 * ui, true,
+                  kWhite, 0.92 * op);
+}
+
+void keybind_bounds(double sw, double ui, double& x, double& y, double& w, double& h) {
+    w = kKeybindPlateW * ui;
+    h = kKeybindPlateH * ui;
+    x = std::round(sw - 14.0 * ui - w);
+    y = std::round(14.0 * ui);
+}
+
+void draw_keybind_list(cairo_t* cr, double sw, double ui) {
+    if (!cfg::show_keybinds.load()) return;
+    double x = 0.0, y = 0.0, w = 0.0, h = 0.0;
+    keybind_bounds(sw, ui, x, y, w, h);
+    const double op = cfg::watermark_opacity();
+    rounded_rect(cr, x, y, w, h, 4.0 * ui);
+    set_color(cr, rgb(8, 3, 3), 0.72 * op);
+    cairo_fill_preserve(cr);
+    cairo_set_line_width(cr, 1.0);
+    set_color(cr, kRed, 0.70 * op);
+    cairo_stroke(cr);
+    draw_text_mid(cr, x + 10.0 * ui, y + 12.0 * ui, "// KEYBINDS", 10.0 * ui, true, kRedBright,
+                  0.95 * op);
+    draw_text_mid(cr, x + 10.0 * ui, y + 27.0 * ui, "INSERT  toggle menu", 10.0 * ui, false,
+                  kWhite, 0.88 * op);
+    draw_text_mid(cr, x + 10.0 * ui, y + 41.0 * ui, "ESC     close menu", 10.0 * ui, false,
+                  kWhite, 0.88 * op);
+    draw_text_mid(cr, x + 10.0 * ui, y + 55.0 * ui, "END     panic", 10.0 * ui, false,
+                  kRedBright, 0.92 * op);
 }
 
 // MOVEMENT tab: on-screen key panel. Bit order: W A S D SPACE SHIFT CTRL.
@@ -1680,14 +1992,14 @@ WatermarkPlate watermark_plate(cairo_t* cr, const OverlayFrame& frame, double sw
                                double sh, double ui) {
     WatermarkPlate plate;
     const std::string line = watermark_line(frame);
-    set_mono(cr, 11.0 * ui, false);
+    set_mono(cr, 10.0 * ui, false);
     const double line_w = text_width(cr, line);
-    set_brand_font(cr, 16.0 * ui);
+    set_brand_font(cr, 13.0 * ui);
     std::string brand = cfg::watermark_text();
     if (brand.empty()) brand = "x3d://cs2";
     const double brand_w = text_width(cr, brand);
-    plate.w = std::max(196.0 * ui, 24.0 * ui + std::max(line_w, brand_w));
-    plate.h = 46.0 * ui;
+    plate.w = std::max(150.0 * ui, 22.0 * ui + std::max(line_w, brand_w));
+    plate.h = 36.0 * ui;
 
     int pos = cfg::watermark_pos.load();
     if (pos < 0 || pos > 3) pos = 0;
@@ -1720,15 +2032,15 @@ void draw_watermark(cairo_t* cr, const OverlayFrame& frame, double sw, double sh
     set_color(cr, kRed, 0.94 * op);
     cairo_fill(cr);
 
-    set_brand_font(cr, 16.0 * ui);
+    set_brand_font(cr, 13.0 * ui);
     const Rgb wm_accent = watermark_accent();
     std::string brand = cfg::watermark_text();
     if (brand.empty()) brand = "x3d://cs2";
     set_color(cr, wm_accent, 0.96 * op);
-    draw_text_at(cr, x + 12.0 * ui, y + 18.0 * ui, brand);
-    set_mono(cr, 11.0 * ui, false);
+    draw_text_at(cr, x + 10.0 * ui, y + 14.0 * ui, brand);
+    set_mono(cr, 10.0 * ui, false);
     set_color(cr, kWhite, 0.9 * op);
-    draw_text_at(cr, x + 12.0 * ui, y + 35.0 * ui, line);
+    draw_text_at(cr, x + 10.0 * ui, y + 28.0 * ui, line);
 }
 
 // ---------------------------------------------------------------------------
@@ -1754,10 +2066,15 @@ struct LinuxOverlay {
     double menu_x = 0;
     double menu_y = 0;
     bool menu_open = true;
+    std::string search_query;
+    bool editing_search = false;
+    int hover_search = 0;
     int hover_row = -1;
     int hover_tab = -1;
     bool hover_close = false;
     bool hover_panic = false;
+    double panic_armed_until = 0.0;
+    double reset_armed_until = 0.0;
     bool hover_gear = false;
     bool esp_settings_open = false;
     double settings_scroll = 0.0;
@@ -1773,6 +2090,7 @@ struct LinuxOverlay {
     double drag_start_y = 0.0;
     int slider_row = -1;
     int slider_tab = -1;
+    int slider_item = -1;
     bool menu_pos_user_set = false;
     int scale_index = 1;
     int font_px = 13;
@@ -1793,6 +2111,9 @@ struct LinuxOverlay {
     KeyCode key_insert = 0;
     KeyCode key_escape = 0;
     KeyCode key_end = 0;
+    KeyCode key_up = 0;
+    KeyCode key_down = 0;
+    KeyCode key_return = 0;
     KeyCode key_w = 0;
     KeyCode key_a = 0;
     KeyCode key_s = 0;
@@ -1806,6 +2127,9 @@ struct LinuxOverlay {
     bool prev_insert = false;
     bool prev_escape = false;
     bool prev_end = false;
+    bool prev_up = false;
+    bool prev_down = false;
+    bool prev_return = false;
     Window game_win = 0;
     bool embedded = false;
     XErrorHandler prev_error_handler = nullptr;
@@ -1922,6 +2246,9 @@ void center_menu(LinuxOverlay& o) {
     if (o.menu_pos_user_set) remember_menu_pos(o);
 }
 
+void finish_text_edit(LinuxOverlay& o);
+void end_search_edit(LinuxOverlay& o);
+
 void set_menu_open(LinuxOverlay& o, bool open) {
     if (o.menu_open == open) return;
     o.menu_open = open;
@@ -1929,6 +2256,8 @@ void set_menu_open(LinuxOverlay& o, bool open) {
         center_menu(o);
         XRaiseWindow(o.dpy, o.win);
     } else {
+        if (o.editing_text) finish_text_edit(o);
+        if (o.editing_search) end_search_edit(o);
         o.hover_row = -1;
         o.hover_tab = -1;
         o.hover_close = false;
@@ -1936,6 +2265,7 @@ void set_menu_open(LinuxOverlay& o, bool open) {
             o.dragging = false;
             o.resize_zone = 0;
             o.slider_row = -1;
+            o.slider_item = -1;
             XUngrabPointer(o.dpy, CurrentTime);
         }
     }
@@ -1945,7 +2275,7 @@ void set_menu_open(LinuxOverlay& o, bool open) {
 void recompute_layout(LinuxOverlay& o) {
     const double old_w = o.layout.w;
     const double old_h = o.layout.h;
-    o.layout = compute_layout(o.ui, o.width, o.height);
+    o.layout = compute_layout(o.ui, o.width, o.height, &o.search_query);
     if (cfg::menu_w.load() > 0 && cfg::menu_h.load() > 0) {
         const int min_w = static_cast<int>(std::ceil(o.layout.min_w));
         const int min_h = static_cast<int>(std::ceil(o.layout.min_h));
@@ -1956,7 +2286,7 @@ void recompute_layout(LinuxOverlay& o) {
         if (cw != cfg::menu_w.load() || ch != cfg::menu_h.load()) {
             cfg::menu_w.store(cw);
             cfg::menu_h.store(ch);
-            o.layout = compute_layout(o.ui, o.width, o.height);
+            o.layout = compute_layout(o.ui, o.width, o.height, &o.search_query);
         }
     }
     if (old_w > 0.0 && old_h > 0.0 && (old_w != o.layout.w || old_h != o.layout.h)) {
@@ -2265,6 +2595,9 @@ bool create_overlay(LinuxOverlay& o) {
     o.key_insert = XKeysymToKeycode(o.dpy, XK_Insert);
     o.key_escape = XKeysymToKeycode(o.dpy, XK_Escape);
     o.key_end = XKeysymToKeycode(o.dpy, XK_End);
+    o.key_up = XKeysymToKeycode(o.dpy, XK_Up);
+    o.key_down = XKeysymToKeycode(o.dpy, XK_Down);
+    o.key_return = XKeysymToKeycode(o.dpy, XK_Return);
     o.key_w = XKeysymToKeycode(o.dpy, XK_w);
     o.key_a = XKeysymToKeycode(o.dpy, XK_a);
     o.key_s = XKeysymToKeycode(o.dpy, XK_s);
@@ -2293,7 +2626,7 @@ bool create_overlay(LinuxOverlay& o) {
 
 void cleanup_overlay(LinuxOverlay& o) {
     if (!o.dpy) return;
-    if (o.editing_text) XUngrabKeyboard(o.dpy, CurrentTime);
+    if (o.editing_text || o.editing_search) XUngrabKeyboard(o.dpy, CurrentTime);
     destroy_buffers(o);
     if (o.gc) XFreeGC(o.dpy, o.gc);
     // o.cursor aliases o.cur_default: free each cursor resource exactly once.
@@ -2326,7 +2659,17 @@ int hit_tab(const LinuxOverlay& o, double local_x, double local_y) {
 }
 
 void select_tab(LinuxOverlay& o, int tab) {
-    if (tab < 0 || tab >= cfg::kTabCount || cfg::active_tab.load() == tab) return;
+    if (tab < 0 || tab >= cfg::kTabCount) return;
+    if (cfg::active_tab.load() == tab) {
+        if (cfg::section_collapse.load()) {
+            cfg::section_collapsed[tab].store(!cfg::section_collapsed[tab].load());
+            o.settings_scroll = 0.0;
+            o.hover_row = -1;
+            recompute_layout(o);
+            update_input_shape(o);
+        }
+        return;
+    }
     cfg::active_tab.store(tab);
     o.settings_scroll = 0.0;
     o.hover_row = -1;
@@ -2379,13 +2722,49 @@ void update_resize_cursor(LinuxOverlay& o, int zone) {
     if (cursor) XDefineCursor(o.dpy, o.win, cursor);
 }
 
+void release_keyboard_if_idle(LinuxOverlay& o) {
+    if (!o.editing_text && !o.editing_search && o.dpy) {
+        XUngrabKeyboard(o.dpy, CurrentTime);
+    }
+}
+
 void finish_text_edit(LinuxOverlay& o) {
     if (!o.editing_text) return;
     cfg::set_watermark_text(o.edit_text);
     o.editing_text = false;
     o.editing_row = -1;
     o.editing_tab = -1;
-    XUngrabKeyboard(o.dpy, CurrentTime);
+    cfg::push_event("watermark text updated");
+    o.prev_escape = true;
+    release_keyboard_if_idle(o);
+}
+
+void begin_text_edit(LinuxOverlay& o, int item_index) {
+    if (o.editing_search) {
+        o.editing_search = false;
+    }
+    o.editing_text = true;
+    o.editing_row = item_index;
+    o.editing_tab = o.layout.tab;
+    o.edit_text = cfg::watermark_text();
+    if (o.dpy && o.win) {
+        XGrabKeyboard(o.dpy, o.win, True, GrabModeAsync, GrabModeAsync, CurrentTime);
+    }
+}
+
+void end_search_edit(LinuxOverlay& o) {
+    if (!o.editing_search) return;
+    o.editing_search = false;
+    o.prev_escape = true;
+    release_keyboard_if_idle(o);
+}
+
+void begin_search_edit(LinuxOverlay& o) {
+    if (o.editing_text) finish_text_edit(o);
+    o.editing_search = true;
+    if (o.dpy && o.win) {
+        XGrabKeyboard(o.dpy, o.win, True, GrabModeAsync, GrabModeAsync, CurrentTime);
+    }
 }
 
 void slider_geometry(const MenuLayout& layout, std::size_t row, double& track_x,
@@ -2424,19 +2803,55 @@ void apply_blur_hint(LinuxOverlay& o) {
                     reinterpret_cast<const unsigned char*>(region), 4);
 }
 
+bool handle_action_row(LinuxOverlay& o, const std::string& label) {
+    if (label.find("LEGIT") != std::string::npos) {
+        cfg::apply_preset(0);
+    } else if (label.find("RAGE") != std::string::npos) {
+        cfg::apply_preset(1);
+    } else if (label.find("HVH") != std::string::npos) {
+        cfg::apply_preset(2);
+    } else if (label.find("RESET") != std::string::npos) {
+        const double now = seconds_now();
+        if (now < o.reset_armed_until) {
+            cfg::reset_setting_defaults();
+            o.reset_armed_until = 0.0;
+        } else {
+            o.reset_armed_until = now + 2.5;
+            cfg::push_event("reset armed - click again to confirm");
+        }
+    } else if (label.find("PANIC") != std::string::npos) {
+        const double now = seconds_now();
+        if (now < o.panic_armed_until) {
+            cfg::panic.store(true);
+            o.panic_armed_until = 0.0;
+        } else {
+            o.panic_armed_until = now + 2.5;
+            cfg::push_event("panic armed - click again to confirm");
+        }
+    } else {
+        return false;
+    }
+    return true;
+}
+
 void handle_event(LinuxOverlay& o, const XEvent& event) {
     switch (event.type) {
         case MotionNotify: {
             const double px = event.xmotion.x;
             const double py = event.xmotion.y;
             if (o.slider_row >= 0) {
-                if (o.slider_row < static_cast<int>(o.layout.rows.size())) {
+                if (o.slider_row < static_cast<int>(o.layout.rows.size()) &&
+                    o.slider_item >= 0) {
                     double track_x = 0.0;
                     double track_w = 0.0;
                     slider_geometry(o.layout, static_cast<std::size_t>(o.slider_row),
                                     track_x, track_w);
-                    cfg::set_tab_row_fraction(o.slider_tab, o.slider_row,
-                                              (px - o.menu_x - track_x) / track_w);
+                    std::vector<cfg::MenuItem> items = cfg::menu_items();
+                    if (o.slider_item < static_cast<int>(items.size())) {
+                        cfg::set_item_fraction(
+                            items[static_cast<std::size_t>(o.slider_item)],
+                            (px - o.menu_x - track_x) / track_w);
+                    }
                 }
             } else if (o.resize_zone != 0) {
                 const int zone = o.resize_zone;
@@ -2458,7 +2873,7 @@ void handle_event(LinuxOverlay& o, const XEvent& event) {
                 ny = std::clamp(ny, 0.0, std::max(0.0, o.height - nh));
                 cfg::menu_w.store(static_cast<int>(std::lround(nw)));
                 cfg::menu_h.store(static_cast<int>(std::lround(nh)));
-                o.layout = compute_layout(o.ui);
+                o.layout = compute_layout(o.ui, o.width, o.height, &o.search_query);
                 o.menu_x = nx;
                 o.menu_y = ny;
                 o.menu_pos_user_set = true;
@@ -2482,9 +2897,10 @@ void handle_event(LinuxOverlay& o, const XEvent& event) {
                 update_resize_cursor(o, o.hover_zone);
                 o.hover_close = o.layout.close.contains(lx, ly);
                 o.hover_panic = o.layout.panic.contains(lx, ly);
+                o.hover_search = o.layout.search.contains(lx, ly) ? 1 : 0;
                 o.hover_gear = false;
                 o.hover_tab = hit_tab(o, lx, ly);
-                o.hover_row = o.hover_tab >= 0 ? -1 : hit_row(o, lx, ly);
+                o.hover_row = (o.hover_tab >= 0 || o.hover_search) ? -1 : hit_row(o, lx, ly);
             }
             break;
         }
@@ -2492,6 +2908,7 @@ void handle_event(LinuxOverlay& o, const XEvent& event) {
             if (!o.dragging && o.resize_zone == 0 && o.slider_row < 0) {
                 o.hover_close = false;
                 o.hover_panic = false;
+                o.hover_search = 0;
                 o.hover_gear = false;
                 o.hover_tab = -1;
                 o.hover_row = -1;
@@ -2499,6 +2916,35 @@ void handle_event(LinuxOverlay& o, const XEvent& event) {
             }
             break;
         case KeyPress: {
+            if (o.editing_search) {
+                char buf[32] = {};
+                KeySym ks = 0;
+                const int len = XLookupString(const_cast<XKeyEvent*>(&event.xkey), buf,
+                                              static_cast<int>(sizeof(buf) - 1), &ks, nullptr);
+                if (ks == XK_Return || ks == XK_KP_Enter || ks == XK_Tab) {
+                    end_search_edit(o);
+                } else if (ks == XK_Escape) {
+                    o.search_query.clear();
+                    o.settings_scroll = 0.0;
+                    end_search_edit(o);
+                    recompute_layout(o);
+                    update_input_shape(o);
+                } else if (ks == XK_BackSpace) {
+                    if (!o.search_query.empty()) o.search_query.pop_back();
+                    o.settings_scroll = 0.0;
+                    recompute_layout(o);
+                    update_input_shape(o);
+                } else if (len > 0) {
+                    for (int i = 0; i < len && o.search_query.size() < 32; ++i) {
+                        const unsigned char c = static_cast<unsigned char>(buf[i]);
+                        if (c >= 0x20 && c < 0x7f) o.search_query += static_cast<char>(c);
+                    }
+                    o.settings_scroll = 0.0;
+                    recompute_layout(o);
+                    update_input_shape(o);
+                }
+                break;
+            }
             if (!o.editing_text) break;
             char buf[32] = {};
             KeySym ks = 0;
@@ -2531,6 +2977,11 @@ void handle_event(LinuxOverlay& o, const XEvent& event) {
             if (event.xbutton.button != Button1) break;
             {
                 if (o.editing_text) finish_text_edit(o);
+                if (o.editing_search) end_search_edit(o);
+                o.panic_armed_until = o.panic_armed_until > 0.0 &&
+                                              seconds_now() < o.panic_armed_until
+                                          ? o.panic_armed_until
+                                          : 0.0;
                 const double lx = event.xbutton.x - o.menu_x;
                 const double ly = event.xbutton.y - o.menu_y;
                 const int zone = resize_zone_at(o, lx, ly);
@@ -2548,8 +2999,18 @@ void handle_event(LinuxOverlay& o, const XEvent& event) {
                                  GrabModeAsync, None, None, CurrentTime);
                     break;
                 }
+                if (o.layout.search.contains(lx, ly)) {
+                    begin_search_edit(o);
+                    break;
+                }
                 if (o.layout.panic.contains(lx, ly)) {
-                    cfg::panic.store(true);
+                    const double now = seconds_now();
+                    if (now < o.panic_armed_until) {
+                        cfg::panic.store(true);
+                    } else {
+                        o.panic_armed_until = now + 2.5;
+                        cfg::push_event("panic armed - click again to confirm");
+                    }
                     break;
                 }
                 if (o.layout.close.contains(lx, ly)) {
@@ -2572,7 +3033,11 @@ void handle_event(LinuxOverlay& o, const XEvent& event) {
                         o.anim.row_flash[static_cast<std::size_t>(row)] = 1.0;
                     }
                     if (item.kind == cfg::ItemKind::Action) {
-                        cfg::panic.store(true);
+                        handle_action_row(o, item.label ? item.label : "");
+                        break;
+                    }
+                    if (item.kind == cfg::ItemKind::Text) {
+                        begin_text_edit(o, item_index);
                         break;
                     }
                     if (cfg::row_is_slider(item)) {
@@ -2580,15 +3045,15 @@ void handle_event(LinuxOverlay& o, const XEvent& event) {
                         double track_w = 0.0;
                         slider_geometry(o.layout, static_cast<std::size_t>(row), track_x,
                                         track_w);
-                        cfg::set_tab_row_fraction(o.layout.tab, row,
-                                                  (lx - track_x) / track_w);
+                        cfg::set_item_fraction(item, (lx - track_x) / track_w);
                         o.slider_row = row;
                         o.slider_tab = o.layout.tab;
+                        o.slider_item = item_index;
                         XGrabPointer(o.dpy, o.win, False,
                                      PointerMotionMask | ButtonReleaseMask,
                                      GrabModeAsync, GrabModeAsync, None, None, CurrentTime);
                     } else {
-                        cfg::activate_tab_row(o.layout.tab, row);
+                        cfg::activate_item(item);
                     }
                     break;
                 }
@@ -2606,6 +3071,7 @@ void handle_event(LinuxOverlay& o, const XEvent& event) {
                 o.dragging = false;
                 o.resize_zone = 0;
                 o.slider_row = -1;
+                o.slider_item = -1;
                 XUngrabPointer(o.dpy, CurrentTime);
             }
             break;
@@ -2667,6 +3133,17 @@ void update_bounding_shape(LinuxOverlay& o, const OverlayFrame& frame) {
                             static_cast<double>(o.height), ui);
         add_shape_rect(rects, o.width, o.height, plate.x - 1.0, plate.y - 1.0,
                        plate.w + 2.0, plate.h + 2.0);
+    }
+    if (cfg::show_active_features.load()) {
+        double fx = 0.0, fy = 0.0, fw = 0.0, fh = 0.0;
+        active_features_bounds(o.cr, static_cast<double>(o.width),
+                               static_cast<double>(o.height), ui, fx, fy, fw, fh);
+        add_shape_rect(rects, o.width, o.height, fx - 1.0, fy - 1.0, fw + 2.0, fh + 2.0);
+    }
+    if (cfg::show_keybinds.load()) {
+        double kx = 0.0, ky = 0.0, kw = 0.0, kh = 0.0;
+        keybind_bounds(static_cast<double>(o.width), ui, kx, ky, kw, kh);
+        add_shape_rect(rects, o.width, o.height, kx - 1.0, ky - 1.0, kw + 2.0, kh + 2.0);
     }
 
     if (cfg::esp_enabled.load() && !(cfg::stream_proof.load() && esp_stream_active())) {
@@ -2905,14 +3382,24 @@ void render_overlay(LinuxOverlay& o, const OverlayFrame& frame) {
     draw_esp(o.cr, frame, o.ui);
     draw_watermark(o.cr, frame, static_cast<double>(o.width),
                    static_cast<double>(o.height), o.ui);
+    if (cfg::show_active_features.load()) {
+        draw_active_features(o.cr, static_cast<double>(o.width),
+                             static_cast<double>(o.height), o.ui);
+    }
+    if (cfg::show_keybinds.load()) {
+        draw_keybind_list(o.cr, static_cast<double>(o.width), o.ui);
+    }
     if (cfg::key_panel.load()) {
         draw_key_panel(o.cr, static_cast<double>(o.width), static_cast<double>(o.height),
                        o.ui, o.key_mask);
     }
     if (o.menu_open) {
         o.settings_scroll = std::clamp(o.settings_scroll, 0.0, o.layout.max_scroll);
+        const double now = seconds_now();
         draw_menu(o.cr, o.menu_x, o.menu_y, o.layout, frame, o.hover_row, o.hover_tab,
-                  o.hover_gear, o.hover_close, o.hover_panic, o.esp_settings_open,
+                  o.hover_gear, o.hover_close, o.hover_panic,
+                  now < o.panic_armed_until, now < o.reset_armed_until,
+                  o.esp_settings_open, o.hover_search, o.editing_search, o.search_query,
                   o.settings_scroll, o.anim);
     }
     cairo_surface_flush(o.surface);
@@ -2930,17 +3417,61 @@ void poll_keys(LinuxOverlay& o) {
         if (code == 0) return false;
         return (keys[code / 8] & (1 << (code % 8))) != 0;
     };
+    const bool editing = o.editing_text || o.editing_search;
     const bool insert = down(o.key_insert);
-    if (insert && !o.prev_insert) set_menu_open(o, !o.menu_open);
+    if (!editing && insert && !o.prev_insert) set_menu_open(o, !o.menu_open);
     o.prev_insert = insert;
 
     const bool escape = down(o.key_escape);
-    if (escape && !o.prev_escape && o.menu_open) set_menu_open(o, false);
+    if (!editing && escape && !o.prev_escape && o.menu_open) set_menu_open(o, false);
     o.prev_escape = escape;
 
     const bool end = down(o.key_end);
-    if (end && !o.prev_end) cfg::panic.store(true);
+    if (!editing && end && !o.prev_end) cfg::panic.store(true);
     o.prev_end = end;
+
+    const bool up = down(o.key_up);
+    const bool dn = down(o.key_down);
+    const bool ret = down(o.key_return);
+    if (!editing && o.menu_open) {
+        if (up && !o.prev_up) {
+            const int next = (cfg::current_tab() + cfg::kTabCount - 1) % cfg::kTabCount;
+            select_tab(o, next);
+        }
+        if (dn && !o.prev_down) {
+            const int next = (cfg::current_tab() + 1) % cfg::kTabCount;
+            select_tab(o, next);
+        }
+        if (ret && !o.prev_return && o.hover_row >= 0 &&
+            o.hover_row < static_cast<int>(o.layout.row_items.size())) {
+            const int item_index = o.layout.row_items[static_cast<std::size_t>(o.hover_row)];
+            std::vector<cfg::MenuItem> items = cfg::menu_items();
+            if (item_index >= 0 && item_index < static_cast<int>(items.size())) {
+                const cfg::MenuItem& item = items[static_cast<std::size_t>(item_index)];
+                if (item.kind == cfg::ItemKind::Action) {
+                    handle_action_row(o, item.label ? item.label : "");
+                } else if (item.kind == cfg::ItemKind::Text) {
+                    begin_text_edit(o, item_index);
+                } else if (cfg::row_is_slider(item)) {
+                    // Right arrow / Enter nudges to the next step, Shift+Enter back.
+                    const double frac = cfg::item_slider_fraction(item);
+                    const double step = (item.kind == cfg::ItemKind::Range && item.choice &&
+                                         item.max_value > item.min_value)
+                                            ? static_cast<double>(std::max(1, item.step)) /
+                                                  static_cast<double>(item.max_value - item.min_value)
+                                            : (item.option_count > 1
+                                                   ? 1.0 / static_cast<double>(item.option_count - 1)
+                                                   : 0.0);
+                    cfg::set_item_fraction(item, frac + step);
+                } else {
+                    cfg::activate_item(item);
+                }
+            }
+        }
+    }
+    o.prev_up = up;
+    o.prev_down = dn;
+    o.prev_return = ret;
 
     unsigned mask = 0;
     if (down(o.key_w)) mask |= 1u << 0;

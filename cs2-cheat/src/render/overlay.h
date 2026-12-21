@@ -57,7 +57,12 @@ struct OverlayFrame {
     int pid = 0;
     int screen_w = 0;
     int screen_h = 0;
-    std::string status; // short status line shown in the menu
+    double uptime_s = 0.0;      // seconds since the cheat started
+    std::string version;        // x3d version shown in HUD/menu
+    std::string offsets_time;   // cs2-dumper snapshot timestamp
+    bool offsets_cached = false;
+    bool api_ok = false;        // cs2-dumper / update API reachable
+    std::string status;         // short status line shown in the menu
 };
 
 // Platform overlay implementations:

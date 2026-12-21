@@ -31,6 +31,9 @@ namespace {
 std::atomic<bool> g_stop{false};
 std::atomic<bool> g_log_to_file{false};
 std::mutex g_log_mutex;
+std::string g_offsets_time = "not loaded";
+bool g_offsets_cached = false;
+bool g_api_ok = false;
 
 void log_line(bool console, const char* tag, const std::string& text) {
     if (console) {
@@ -59,6 +62,8 @@ bool load_cached_offsets(std::string& error) {
     if (!offsets::codec::deserialize(text, snapshot, &error)) return false;
     if (!offsets::validate_snapshot(snapshot, &error)) return false;
     offsets::apply(snapshot);
+    g_offsets_time = snapshot.dump_time.empty() ? "unknown" : snapshot.dump_time;
+    g_offsets_cached = true;
     return true;
 }
 
@@ -83,16 +88,25 @@ bool refresh_offsets(bool console) {
         log_line(console, " OK ", std::string(refreshed.changed ? "offsets updated: "
                                                                : "offsets up to date: ") +
                                   refreshed.dump_time);
+        g_offsets_time = refreshed.dump_time.empty() ? "unknown" : refreshed.dump_time;
+        g_offsets_cached = false;
+        g_api_ok = true;
+        cfg::push_event(refreshed.changed ? "offsets updated: " + g_offsets_time
+                                          : "offsets up to date");
         if (console) print_offsets();
         return true;
     }
 
+    g_api_ok = false;
+    cfg::push_event("offsets API failed, using cache");
     log_line(console, " !! ", "dumper check failed (" + refreshed.error + "); using cached offsets");
     std::string error;
     if (!load_cached_offsets(error)) {
+        cfg::push_event("no cached offsets");
         log_line(console, " !! ", "no cached offsets (" + error + ")");
         return false;
     }
+    cfg::push_event("cached offsets loaded");
     log_line(console, " OK ", "loaded cached offsets from " + offsets::codec::default_offsets_path());
     if (console) print_offsets();
     return true;
@@ -158,6 +172,9 @@ std::vector<BoolField> bool_fields() {
         {"watermark", &cfg::watermark},
         {"watermark_ping", &cfg::watermark_ping},
         {"watermark_speed", &cfg::watermark_speed},
+        {"watermark_time", &cfg::watermark_time},
+        {"watermark_version", &cfg::watermark_version},
+        {"show_active_features", &cfg::show_active_features},
         {"show_fps", &cfg::show_fps},
         {"menu_scanlines", &cfg::menu_scanlines},
         {"menu_shadow", &cfg::menu_shadow},
@@ -175,6 +192,7 @@ std::vector<BoolField> bool_fields() {
         {"collapsed_5", &cfg::section_collapsed[5]},
         {"collapsed_6", &cfg::section_collapsed[6]},
         {"collapsed_7", &cfg::section_collapsed[7]},
+        {"collapsed_8", &cfg::section_collapsed[8]},
     };
 }
 
@@ -400,6 +418,7 @@ int run(const Options& options) {
     }
 
     log_line(options.console, " OK ", "attached to cs2 pid " + std::to_string(mem.pid()));
+    cfg::push_event("injected into cs2 pid " + std::to_string(mem.pid()));
 
     // The in-game overlay (ESP + menu) opens automatically right after the
     // injection, before the network offset check finishes.
@@ -436,6 +455,7 @@ int run(const Options& options) {
     auto fps_last_time = std::chrono::steady_clock::now();
     float game_fps_smoothed = -1.0f;
     auto game_fps_updated = fps_last_time;
+    const auto start_time = std::chrono::steady_clock::now();
     while (!stop_requested() && !cfg::panic.load()) {
         if (!mem.is_alive()) break;
 
@@ -443,6 +463,7 @@ int run(const Options& options) {
             client = mem.module_base("client.dll");
             if (client != 0) {
                 log_line(options.console, " OK ", "client.dll base " + hex_value(client));
+                cfg::push_event("client.dll mapped");
             }
         }
 
@@ -553,6 +574,7 @@ int run(const Options& options) {
                     log_line(options.console, " OK ",
                              "local player ready (health " + std::to_string(local_health) +
                                  ", team " + std::to_string(local_team) + ")");
+                    cfg::push_event("local player ready");
                 }
 
                 int screen_w = 0;
@@ -576,6 +598,13 @@ int run(const Options& options) {
         frame.ping = local_ping;
         frame.game_fps = game_fps;
         frame.entities = static_cast<int>(frame.boxes.size());
+        frame.version = cfg::kVersion;
+        frame.offsets_time = g_offsets_time;
+        frame.offsets_cached = g_offsets_cached;
+        frame.api_ok = g_api_ok;
+        frame.uptime_s =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - start_time)
+                .count();
 
         int shown_boxes = 0;
         for (const render::EspBox& box : frame.boxes) {
@@ -604,7 +633,10 @@ int run(const Options& options) {
             pending_since = now;
         } else if (pending_config != saved_config &&
                    now - pending_since >= std::chrono::milliseconds(400)) {
-            if (save_overlay_config()) saved_config = pending_config;
+            if (save_overlay_config()) {
+                saved_config = pending_config;
+                cfg::push_event("config saved");
+            }
         }
 
         std::this_thread::sleep_for(std::chrono::milliseconds(16));

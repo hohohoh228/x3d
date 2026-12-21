@@ -1,6 +1,6 @@
 {
-  "version": "v0.6.9",
-  "cheat_version": "v0.6.9",
+  "version": "v0.7.0",
+  "cheat_version": "v0.7.0",
   "windows_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.exe",
   "windows_dll_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.dll",
   "linux_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat",
@@ -9,5 +9,5 @@
   "linux_app_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d-linux",
   "windows_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.ico",
   "linux_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.png",
-  "notes": "Restored x3d injector (Windows DLL remote-thread injection, Linux ELF ptrace/dlopen with helper fallback), installers and update flow. GitHub release republished so UPDATE no longer returns 404. Includes new ImGui menu/ESP modules in the repository, all ESP customization/section tabs, PANIC, real CS2 FPS from frame counter, ping in watermark, and libclient.so/client.dll module detection."
+  "notes": "UI/UX overhaul: screen-clamped resizable menu on all 8 edges/corners with persisted geometry, dynamic section header, connected/disconnected status chip, custom checkboxes and neon sliders, double-click confirm PANIC/RESET, section collapse arrows, settings search, LEGIT/RAGE/HVH presets, compact watermark (fps/ping/time/version), active features strip, keybind list HUD, offsets/API/uptime/entity diagnostics, event log, Up/Down/Enter navigation, brighter red contrast."
 }

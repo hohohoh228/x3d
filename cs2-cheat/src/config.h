@@ -10,6 +10,8 @@
 
 namespace cfg {
 
+inline constexpr const char* kVersion = "v0.7.0";
+
 // ---------------------------------------------------------------------------
 // Runtime settings toggled from the in-game overlay menu. Atomic because the
 // overlay UI, the cheat loop and the config saver run on different threads.
@@ -97,6 +99,9 @@ inline std::atomic<bool> speedometer{false};
 inline std::atomic<bool> watermark{true};
 inline std::atomic<bool> watermark_ping{true};
 inline std::atomic<bool> watermark_speed{true};
+inline std::atomic<bool> watermark_time{true};
+inline std::atomic<bool> watermark_version{false};
+inline std::atomic<bool> show_active_features{true};
 inline std::atomic<bool> show_fps{true};
 inline std::atomic<bool> skin_changer{false}; // placeholder, no skin logic yet
 inline std::atomic<bool> menu_shadow{true};
@@ -143,6 +148,37 @@ inline std::string watermark_text() {
 inline void set_watermark_text(const std::string& text) {
     std::lock_guard<std::mutex> lock(wm_text_mutex);
     wm_text_storage = text.substr(0, 48);
+}
+
+// Small rolling event log shown in the menu footer ("offsets updated",
+// "config saved", "preset applied", ...). Shared by the cheat loop and the UI.
+inline std::mutex event_mutex;
+inline std::string event_storage[3];
+inline int event_count = 0;
+
+inline void push_event(const std::string& text) {
+    if (text.empty()) return;
+    std::lock_guard<std::mutex> lock(event_mutex);
+    for (int i = 2; i >= 1; --i) event_storage[i] = event_storage[i - 1];
+    event_storage[0] = text.substr(0, 96);
+    if (event_count < 3) ++event_count;
+}
+
+inline std::string last_event() {
+    std::lock_guard<std::mutex> lock(event_mutex);
+    return event_count > 0 ? event_storage[0] : std::string("ready");
+}
+
+inline std::string event_line() {
+    std::lock_guard<std::mutex> lock(event_mutex);
+    if (event_count <= 0) return "ready";
+    std::string out;
+    const int count = event_count < 3 ? event_count : 3;
+    for (int i = 0; i < count; ++i) {
+        if (!out.empty()) out += "  <-  ";
+        out += event_storage[i];
+    }
+    return out;
 }
 
 // The overlay menu is split into left-hand tabs:
@@ -424,7 +460,11 @@ inline std::vector<MenuItem> menu_items() {
         range_item(kTabHud, "WM OPACITY", &wm_opacity, 0, 100, 10, "%"),
         toggle_item(kTabHud, "WM PING", &watermark_ping),
         toggle_item(kTabHud, "WM SPEED", &watermark_speed),
+        toggle_item(kTabHud, "WM TIME", &watermark_time),
+        toggle_item(kTabHud, "WM VERSION", &watermark_version),
         toggle_item(kTabHud, "FPS COUNTER", &show_fps),
+        toggle_item(kTabHud, "ACTIVE FEATURES", &show_active_features),
+        toggle_item(kTabHud, "KEYBIND HUD", &show_keybinds),
         range_item(kTabHud, "BG OPACITY", &bg_opacity, 5, 100, 5, "%"),
         // SKINS
         toggle_item(kTabSkins, "SKIN CHANGER", &skin_changer),
@@ -446,6 +486,12 @@ inline std::vector<MenuItem> menu_items() {
         toggle_item(kTabCustom, "SECTION COLLAPSE", &section_collapse),
         toggle_item(kTabCustom, "BLUR BACKGROUND", &blur_background),
         // MISC
+        header_item(kTabMisc, "// PRESETS"),
+        action_item(kTabMisc, "PRESET // LEGIT"),
+        action_item(kTabMisc, "PRESET // RAGE"),
+        action_item(kTabMisc, "PRESET // HVH"),
+        action_item(kTabMisc, "RESET // DEFAULTS"),
+        header_item(kTabMisc, "// OVERLAY"),
         toggle_item(kTabMisc, "PANEL SHADOW", &menu_shadow),
         action_item(kTabMisc, "PANIC // UNLOAD"),
     };
@@ -552,13 +598,9 @@ inline double item_slider_fraction(const MenuItem& item) {
     return static_cast<double>(index) / static_cast<double>(item.option_count - 1);
 }
 
-// Sets a slider/range row from a 0..1 fraction (used while dragging).
-inline bool set_tab_row_fraction(int tab, int row, double fraction) {
-    if (row < 0 || fraction < 0.0) return false;
-    const std::vector<int> indices = tab_item_indices(tab);
-    if (row >= static_cast<int>(indices.size())) return false;
-    std::vector<MenuItem> items = menu_items();
-    MenuItem& item = items[static_cast<std::size_t>(indices[static_cast<std::size_t>(row)])];
+// Sets a slider/range item from a 0..1 fraction (works with filtered/search lists).
+inline bool set_item_fraction(MenuItem item, double fraction) {
+    if (fraction < 0.0) return false;
     if (fraction > 1.0) fraction = 1.0;
     if (item.kind == ItemKind::Range && item.choice) {
         const double raw = item.min_value + fraction * (item.max_value - item.min_value);
@@ -574,6 +616,40 @@ inline bool set_tab_row_fraction(int tab, int row, double fraction) {
     return true;
 }
 
+// Applies a click to an item (flip toggle / cycle choice).
+inline bool activate_item(MenuItem item) {
+    if (item.kind == ItemKind::Header) return false;
+    if (item.kind == ItemKind::Choice && item.choice) {
+        int value = item.choice->load();
+        if (value < 0 || value >= item.option_count) value = 0;
+        item.choice->store((value + 1) % item.option_count);
+        return true;
+    }
+    if (item.value) {
+        item.value->store(!item.value->load());
+        return true;
+    }
+    return false;
+}
+
+// Disabled/dimmed rows (dependent sub-settings).
+inline bool item_is_dimmed(const MenuItem& item) {
+    if (item.label && std::string(item.label) == "SCANLINE LEVEL") {
+        return !menu_scanlines.load();
+    }
+    return false;
+}
+
+// Sets a slider/range row from a 0..1 fraction (used while dragging).
+inline bool set_tab_row_fraction(int tab, int row, double fraction) {
+    if (row < 0 || fraction < 0.0) return false;
+    const std::vector<int> indices = tab_item_indices(tab);
+    if (row >= static_cast<int>(indices.size())) return false;
+    std::vector<MenuItem> items = menu_items();
+    return set_item_fraction(items[static_cast<std::size_t>(indices[static_cast<std::size_t>(row)])],
+                             fraction);
+}
+
 // Legacy name.
 inline bool set_tab_row_ratio(int tab, int row, double fraction) {
     return set_tab_row_fraction(tab, row, fraction);
@@ -585,16 +661,7 @@ inline bool activate_tab_row(int tab, int row) {
     const std::vector<int> indices = tab_item_indices(tab);
     if (row >= static_cast<int>(indices.size())) return false;
     std::vector<MenuItem> items = menu_items();
-    MenuItem& item = items[static_cast<std::size_t>(indices[static_cast<std::size_t>(row)])];
-    if (item.kind == ItemKind::Header) return false;
-    if (item.kind == ItemKind::Choice && item.choice) {
-        int value = item.choice->load();
-        if (value < 0 || value >= item.option_count) value = 0;
-        item.choice->store((value + 1) % item.option_count);
-    } else if (item.value) {
-        item.value->store(!item.value->load());
-    }
-    return true;
+    return activate_item(items[static_cast<std::size_t>(indices[static_cast<std::size_t>(row)])]);
 }
 
 inline bool toggle_tab_row(int tab, int row) { return activate_tab_row(tab, row); }
@@ -670,6 +737,163 @@ inline int border_px() {
 inline int corner_px() {
     int px = corner_radius.load();
     return std::clamp(px, 0, 20);
+}
+
+
+// ---------------------------------------------------------------------------
+// Presets (MISC tab) and default reset
+// ---------------------------------------------------------------------------
+inline void apply_preset(int preset) {
+    // Common baseline first.
+    esp_enabled.store(true);
+    esp_boxes.store(true);
+    esp_health.store(true);
+    esp_distance.store(true);
+    names_enabled.store(true);
+    weapons_enabled.store(true);
+    skeleton_enabled.store(true);
+    armor_enabled.store(true);
+    head_circle_enabled.store(true);
+    arrows_enabled.store(true);
+    view_direction_enabled.store(true);
+    dormant_check.store(true);
+    dead_check.store(true);
+    max_distance_m.store(500);
+    esp_snaplines.store(false);
+    skeleton_joints.store(false);
+    visible_check.store(false);
+    team_check.store(false);
+    esp_thick.store(false);
+    glow_enabled.store(true);
+    glow_intensity_pct.store(70);
+    glow_pulse_pct.store(60);
+    if (preset == 0) { // Legit: compact, clear, team-safe
+        skeleton_enabled.store(false);
+        arrows_enabled.store(false);
+        view_direction_enabled.store(false);
+        team_check.store(true);
+        max_distance_m.store(250);
+        box_thickness_px.store(2);
+        box_style_index.store(0);
+        name_font_px.store(11);
+        glow_intensity_pct.store(35);
+    } else if (preset == 1) { // Rage: maximum info
+        esp_snaplines.store(true);
+        skeleton_joints.store(true);
+        esp_thick.store(true);
+        team_check.store(false);
+        max_distance_m.store(1000);
+        box_thickness_px.store(3);
+        glow_intensity_pct.store(90);
+        glow_layers_count.store(12);
+    } else { // HvH: everything visible, no team filtering
+        esp_snaplines.store(true);
+        skeleton_joints.store(true);
+        esp_thick.store(true);
+        team_check.store(false);
+        visible_check.store(false);
+        max_distance_m.store(1000);
+        box_thickness_px.store(3);
+        box_style_index.store(3);
+        glow_intensity_pct.store(100);
+        glow_layers_count.store(14);
+        glow_spread_px.store(6);
+    }
+    const char* names[3] = {"legit", "rage", "hvh"};
+    push_event(std::string("preset applied: ") + names[std::clamp(preset, 0, 2)]);
+}
+
+inline void reset_setting_defaults() {
+    esp_enabled.store(true);
+    esp_boxes.store(true);
+    esp_health.store(true);
+    esp_distance.store(true);
+    esp_snaplines.store(false);
+    esp_teammates.store(false);
+    esp_accents.store(true);
+    esp_head_marker.store(false);
+    esp_crosshair.store(false);
+    esp_thick.store(false);
+    box_style_index.store(0);
+    box_thickness_px.store(2);
+    box_radius_px.store(3);
+    box_fill_pct.store(8);
+    box_color_index.store(0);
+    box_opacity_pct.store(100);
+    glow_enabled.store(true);
+    glow_intensity_pct.store(70);
+    glow_layers_count.store(10);
+    glow_spread_px.store(4);
+    glow_pulse_pct.store(60);
+    glow_gradient.store(true);
+    box_outline.store(true);
+    esp_scanlines.store(false);
+    health_position_index.store(0);
+    health_width_px.store(4);
+    health_show_number.store(true);
+    health_color_mode_index.store(0);
+    health_gradient.store(true);
+    health_color_index.store(0);
+    health_opacity_pct.store(100);
+    armor_width_px.store(4);
+    armor_show_number.store(false);
+    armor_opacity_pct.store(100);
+    name_color_index.store(0);
+    name_opacity_pct.store(100);
+    name_font_px.store(12);
+    weapon_color_index.store(0);
+    weapon_opacity_pct.store(100);
+    distance_format_index.store(0);
+    distance_color_index.store(0);
+    distance_opacity_pct.store(100);
+    skeleton_thickness_px.store(2);
+    skeleton_color_index.store(0);
+    skeleton_opacity_pct.store(95);
+    head_circle_enabled.store(true);
+    head_radius_px.store(7);
+    head_thickness_px.store(2);
+    head_color_index.store(0);
+    head_opacity_pct.store(100);
+    snapline_origin_index.store(0);
+    snapline_color_index.store(0);
+    snapline_opacity_pct.store(85);
+    arrows_size_px.store(12);
+    arrow_color_index.store(0);
+    arrows_opacity_pct.store(100);
+    arrows_show_distance.store(true);
+    view_length.store(100);
+    view_color_index.store(0);
+    view_opacity_pct.store(85);
+    team_check.store(false);
+    dormant_check.store(true);
+    dead_check.store(true);
+    max_distance_m.store(500);
+    stream_proof.store(false);
+    fade_ms.store(200);
+    anim_speed_pct.store(100);
+    skeleton_enabled.store(true);
+    skeleton_joints.store(false);
+    armor_enabled.store(true);
+    names_enabled.store(true);
+    weapons_enabled.store(true);
+    arrows_enabled.store(true);
+    visible_check.store(false);
+    view_direction_enabled.store(false);
+    fov_circle_enabled.store(false);
+    key_panel.store(false);
+    speedometer.store(false);
+    watermark.store(true);
+    watermark_ping.store(true);
+    watermark_speed.store(true);
+    watermark_time.store(true);
+    watermark_version.store(false);
+    show_active_features.store(true);
+    show_fps.store(true);
+    watermark_pos.store(0);
+    wm_opacity.store(90);
+    watermark_color_index.store(0);
+    show_keybinds.store(true);
+    push_event("settings reset to defaults");
 }
 
 } // namespace cfg
