@@ -1,0 +1,675 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace cfg {
+
+// ---------------------------------------------------------------------------
+// Runtime settings toggled from the in-game overlay menu. Atomic because the
+// overlay UI, the cheat loop and the config saver run on different threads.
+// ---------------------------------------------------------------------------
+inline std::atomic<bool> esp_enabled{true};
+inline std::atomic<bool> esp_boxes{true};
+inline std::atomic<bool> esp_health{true};
+inline std::atomic<bool> esp_distance{true};
+inline std::atomic<bool> esp_snaplines{false};
+inline std::atomic<bool> esp_teammates{false};
+inline std::atomic<bool> esp_accents{true};
+inline std::atomic<bool> esp_head_marker{false};
+inline std::atomic<bool> esp_crosshair{false};
+inline std::atomic<bool> esp_thick{false};
+// ---- ESP customization ----
+inline std::atomic<int> box_style_index{0};       // 0 full, 1 corner, 2 dashed, 3 gradient
+inline std::atomic<int> box_thickness_px{2};
+inline std::atomic<int> box_radius_px{3};
+inline std::atomic<int> box_fill_pct{8};
+inline std::atomic<int> box_color_index{0};
+inline std::atomic<int> box_opacity_pct{100};
+inline std::atomic<bool> glow_enabled{true};
+inline std::atomic<int> glow_intensity_pct{70};
+inline std::atomic<int> glow_layers_count{10};
+inline std::atomic<int> glow_spread_px{4};
+inline std::atomic<int> glow_pulse_pct{60};
+inline std::atomic<bool> glow_gradient{true};
+inline std::atomic<bool> box_outline{true};
+inline std::atomic<bool> esp_scanlines{false};
+inline std::atomic<int> health_position_index{0};  // 0 left,1 right,2 top,3 bottom
+inline std::atomic<int> health_width_px{4};
+inline std::atomic<bool> health_show_number{true};
+inline std::atomic<int> health_color_mode_index{0}; // 0 dynamic,1 static
+inline std::atomic<bool> health_gradient{true};
+inline std::atomic<int> health_color_index{0};
+inline std::atomic<int> health_opacity_pct{100};
+inline std::atomic<int> armor_width_px{4};
+inline std::atomic<bool> armor_show_number{false};
+inline std::atomic<int> armor_opacity_pct{100};
+inline std::atomic<int> name_color_index{0};
+inline std::atomic<int> name_opacity_pct{100};
+inline std::atomic<int> name_font_px{12};
+inline std::atomic<int> weapon_color_index{0};
+inline std::atomic<int> weapon_opacity_pct{100};
+inline std::atomic<int> distance_format_index{0}; // 0 m,1 ft
+inline std::atomic<int> distance_color_index{0};
+inline std::atomic<int> distance_opacity_pct{100};
+inline std::atomic<int> skeleton_thickness_px{2};
+inline std::atomic<int> skeleton_color_index{0};
+inline std::atomic<int> skeleton_opacity_pct{95};
+inline std::atomic<bool> head_circle_enabled{true};
+inline std::atomic<int> head_radius_px{7};
+inline std::atomic<int> head_thickness_px{2};
+inline std::atomic<int> head_color_index{0};
+inline std::atomic<int> head_opacity_pct{100};
+inline std::atomic<int> snapline_origin_index{0}; // 0 bottom,1 center
+inline std::atomic<int> snapline_color_index{0};
+inline std::atomic<int> snapline_opacity_pct{85};
+inline std::atomic<int> arrows_size_px{12};
+inline std::atomic<int> arrow_color_index{0};
+inline std::atomic<int> arrows_opacity_pct{100};
+inline std::atomic<bool> arrows_show_distance{true};
+inline std::atomic<int> view_length{100};
+inline std::atomic<int> view_color_index{0};
+inline std::atomic<int> view_opacity_pct{85};
+inline std::atomic<bool> team_check{false};
+inline std::atomic<bool> dormant_check{true};
+inline std::atomic<bool> dead_check{true};
+inline std::atomic<int> max_distance_m{500};
+inline std::atomic<bool> stream_proof{false};
+inline std::atomic<int> fade_ms{200};
+inline std::atomic<int> anim_speed_pct{100};
+inline std::atomic<bool> skeleton_enabled{true};
+inline std::atomic<bool> skeleton_joints{false};
+inline std::atomic<bool> armor_enabled{true};
+inline std::atomic<bool> names_enabled{true};
+inline std::atomic<bool> weapons_enabled{true};
+inline std::atomic<bool> arrows_enabled{true};
+inline std::atomic<bool> visible_check{false};
+inline std::atomic<bool> view_direction_enabled{false};
+inline std::atomic<bool> fov_circle_enabled{false};
+inline std::atomic<int> fov_radius{120};
+inline std::atomic<bool> key_panel{false};
+inline std::atomic<bool> speedometer{false};
+inline std::atomic<bool> watermark{true};
+inline std::atomic<bool> watermark_ping{true};
+inline std::atomic<bool> watermark_speed{true};
+inline std::atomic<bool> show_fps{true};
+inline std::atomic<bool> skin_changer{false}; // placeholder, no skin logic yet
+inline std::atomic<bool> menu_shadow{true};
+// Panic button / hotkey: immediately stops the cheat and removes the overlay.
+inline std::atomic<bool> panic{false};
+
+// HUD / appearance settings.
+inline std::atomic<int> menu_scale_index{1};       // 0=75%,1=100%,2=125%,3=150%,4=175%
+inline std::atomic<int> watermark_pos{0};          // 0 TL, 1 TR, 2 BL, 3 BR
+inline std::atomic<int> wm_opacity{90};            // 0..100, overall / watermark opacity
+inline std::atomic<int> bg_opacity{95};            // 5..100, menu panel background opacity
+
+// Customization settings.
+inline std::atomic<int> accent_index{0};           // palette index, default #FF1A1A
+inline std::atomic<int> glow_intensity{65};        // 0..100
+inline std::atomic<bool> menu_scanlines{true};
+inline std::atomic<int> scanline_intensity{30};    // 0..100
+inline std::atomic<bool> vignette{true};
+inline std::atomic<int> border_thickness{1};       // 1..4 px
+inline std::atomic<int> corner_radius{6};          // 0..20 px
+inline std::atomic<int> font_size{13};             // 10..22 px
+inline std::atomic<int> anim_speed{100};           // 50..200 %
+inline std::atomic<int> watermark_color_index{0};
+inline std::atomic<bool> show_keybinds{true};
+inline std::atomic<bool> terminal_cursor{true};
+inline std::atomic<bool> section_collapse{true};
+inline std::atomic<bool> blur_background{false};
+
+// Saved menu geometry (device pixels, -1 = auto).
+inline std::atomic<int> menu_w{-1};
+inline std::atomic<int> menu_h{-1};
+inline std::atomic<int> menu_pos_x{-1};
+inline std::atomic<int> menu_pos_y{-1};
+
+// Editable watermark text (mutex protected).
+inline std::mutex wm_text_mutex;
+inline std::string wm_text_storage{"x3d://cs2"};
+
+inline std::string watermark_text() {
+    std::lock_guard<std::mutex> lock(wm_text_mutex);
+    return wm_text_storage;
+}
+
+inline void set_watermark_text(const std::string& text) {
+    std::lock_guard<std::mutex> lock(wm_text_mutex);
+    wm_text_storage = text.substr(0, 48);
+}
+
+// The overlay menu is split into left-hand tabs:
+//   0 VISUAL, 1 MOVEMENT, 2 COMBAT, 3 RAGE, 4 HUD, 5 SKINS, 6 CUSTOM, 7 MISC
+enum MenuTab : int {
+    kTabEsp = 0,
+    kTabVisual = 1,
+    kTabMovement = 2,
+    kTabCombat = 3,
+    kTabRage = 4,
+    kTabHud = 5,
+    kTabSkins = 6,
+    kTabCustom = 7,
+    kTabMisc = 8,
+    kTabCount = 9,
+};
+
+inline std::atomic<int> active_tab{0};
+inline std::atomic<bool> section_collapsed[kTabCount] = {
+    false, false, false, false, false, false, false, false, false};
+
+struct MenuTabInfo {
+    const char* label;
+    const char* tag;
+};
+
+inline const MenuTabInfo* menu_tabs() {
+    static const MenuTabInfo tabs[kTabCount] = {
+        {"ESP", "01"},
+        {"VISUAL", "02"},
+        {"MOVEMENT", "03"},
+        {"COMBAT", "04"},
+        {"RAGE", "05"},
+        {"HUD", "06"},
+        {"SKINS", "07"},
+        {"CUSTOM", "08"},
+        {"MISC", "09"},
+    };
+    return tabs;
+}
+
+// Strict red / black neon palette (accent picker and watermark picker).
+struct PaletteColor {
+    const char* hex;
+    int r, g, b;
+};
+
+inline const PaletteColor* accent_palette() {
+    static const PaletteColor colors[] = {
+        {"#FF1A1A", 255, 26, 26},
+        {"#FF3B30", 255, 59, 48},
+        {"#FF5A36", 255, 90, 54},
+        {"#FF2D55", 255, 45, 85},
+        {"#E02424", 224, 36, 36},
+    };
+    return colors;
+}
+
+inline const PaletteColor* watermark_palette() {
+    static const PaletteColor colors[] = {
+        {"#FF1A1A", 255, 26, 26},
+        {"#FF4D4D", 255, 77, 77},
+        {"#FF6A3D", 255, 106, 61},
+        {"#FF9A9A", 255, 154, 154},
+        {"#FFDADA", 255, 218, 218},
+    };
+    return colors;
+}
+
+inline int palette_count() { return 5; }
+
+inline PaletteColor accent_color() {
+    int index = accent_index.load();
+    if (index < 0 || index >= palette_count()) index = 0;
+    return accent_palette()[index];
+}
+
+inline PaletteColor watermark_color() {
+    int index = watermark_color_index.load();
+    if (index < 0 || index >= palette_count()) index = 0;
+    return watermark_palette()[index];
+}
+
+inline const char* const* menu_scale_options() {
+    static const char* const options[] = {"75%", "100%", "125%", "150%", "175%"};
+    return options;
+}
+
+inline const char* const* watermark_pos_options() {
+    static const char* const options[] = {"TOP LEFT", "TOP RIGHT", "BOTTOM LEFT",
+                                         "BOTTOM RIGHT"};
+    return options;
+}
+
+inline const char* const* accent_options() {
+    static const char* const options[] = {"#FF1A1A", "#FF3B30", "#FF5A36", "#FF2D55",
+                                         "#E02424"};
+    return options;
+}
+
+inline const char* const* watermark_color_options() {
+    static const char* const options[] = {"#FF1A1A", "#FF4D4D", "#FF6A3D", "#FF9A9A",
+                                         "#FFDADA"};
+    return options;
+}
+
+enum class ItemKind { Toggle, Choice, Slider, Range, Text, Action, Header };
+
+struct MenuItem {
+    int tab;
+    const char* label;
+    ItemKind kind;
+    std::atomic<bool>* value;   // Toggle
+    std::atomic<int>* choice;   // Choice / Slider / Range
+    const char* const* options; // Choice / Slider labels
+    int option_count;
+    int min_value;              // Range
+    int max_value;              // Range
+    int step;                   // Range
+    const char* unit;           // Range suffix
+};
+
+inline MenuItem toggle_item(int tab, const char* label, std::atomic<bool>* value) {
+    return MenuItem{tab, label, ItemKind::Toggle, value, nullptr, nullptr, 0, 0, 0, 1, ""};
+}
+
+inline MenuItem choice_item(int tab, const char* label, std::atomic<int>* choice,
+                            const char* const* options, int option_count) {
+    return MenuItem{tab, label, ItemKind::Choice, nullptr, choice, options, option_count,
+                    0, 0, 1, ""};
+}
+
+inline MenuItem slider_item(int tab, const char* label, std::atomic<int>* value,
+                            const char* const* options, int option_count) {
+    return MenuItem{tab, label, ItemKind::Slider, nullptr, value, options, option_count,
+                    0, 0, 1, ""};
+}
+
+inline MenuItem range_item(int tab, const char* label, std::atomic<int>* value, int min_value,
+                           int max_value, int step, const char* unit) {
+    return MenuItem{tab, label, ItemKind::Range, nullptr, value, nullptr, 0, min_value,
+                    max_value, step, unit};
+}
+
+inline MenuItem text_item(int tab, const char* label) {
+    return MenuItem{tab, label, ItemKind::Text, nullptr, nullptr, nullptr, 0, 0, 0, 1, ""};
+}
+
+inline MenuItem action_item(int tab, const char* label) {
+    return MenuItem{tab, label, ItemKind::Action, nullptr, nullptr, nullptr, 0, 0, 0, 1, ""};
+}
+
+inline MenuItem header_item(int tab, const char* label) {
+    return MenuItem{tab, label, ItemKind::Header, nullptr, nullptr, nullptr, 0, 0, 0, 1, ""};
+}
+
+// Single source of truth for the menu rows on Windows and Linux so both
+// overlays look and behave the same.
+inline const char* const* box_style_options() { static const char* const o[] = {"FULL", "CORNER", "DASHED", "GRADIENT"}; return o; }
+inline const char* const* bar_pos_options() { static const char* const o[] = {"LEFT", "RIGHT", "TOP", "BOTTOM"}; return o; }
+inline const char* const* onoff_color_options() { static const char* const o[] = {"DYNAMIC", "STATIC"}; return o; }
+inline const char* const* distance_unit_options() { static const char* const o[] = {"METERS", "FEET"}; return o; }
+inline const char* const* snapline_origin_options() { static const char* const o[] = {"BOTTOM", "CENTER"}; return o; }
+inline const char* const* esp_color_options() { static const char* const o[] = {"RED", "PINK", "ORANGE", "WHITE", "CYAN", "YELLOW"}; return o; }
+inline const char* const* rgb_color_options() { static const char* const o[] = {"RED", "PINK", "ORANGE", "WHITE", "CYAN", "YELLOW"}; return o; }
+
+inline std::vector<MenuItem> menu_items() {
+    return {
+        header_item(0, "// ESP BOX"),
+        toggle_item(0, "ESP", &esp_enabled),
+        toggle_item(0, "BOXES", &esp_boxes),
+        choice_item(0, "BOX STYLE", &box_style_index, box_style_options(), 4),
+        range_item(0, "BOX THICKNESS", &box_thickness_px, 1, 5, 1, " px"),
+        range_item(0, "BOX RADIUS", &box_radius_px, 0, 12, 1, " px"),
+        range_item(0, "BOX FILL", &box_fill_pct, 0, 50, 2, "%"),
+        choice_item(0, "BOX COLOR", &box_color_index, esp_color_options(), 6),
+        range_item(0, "BOX OPACITY", &box_opacity_pct, 10, 100, 10, "%"),
+        toggle_item(0, "OUTLINE", &box_outline),
+        toggle_item(0, "CORNER ACCENTS", &esp_accents),
+        toggle_item(0, "HEAD MARKER", &esp_head_marker),
+        toggle_item(0, "THICK FRAMES", &esp_thick),
+        header_item(0, "// GLOW"),
+        toggle_item(0, "GLOW", &glow_enabled),
+        range_item(0, "GLOW INTENSITY", &glow_intensity_pct, 0, 100, 10, "%"),
+        range_item(0, "GLOW LAYERS", &glow_layers_count, 4, 16, 2, ""),
+        range_item(0, "GLOW SPREAD", &glow_spread_px, 0, 12, 1, " px"),
+        range_item(0, "GLOW PULSE", &glow_pulse_pct, 0, 100, 10, "%"),
+        toggle_item(0, "GLOW GRADIENT", &glow_gradient),
+        toggle_item(0, "SCANLINES", &esp_scanlines),
+        header_item(0, "// HEALTH & ARMOR"),
+        toggle_item(0, "HEALTH BAR", &esp_health),
+        choice_item(0, "HEALTH POSITION", &health_position_index, bar_pos_options(), 4),
+        range_item(0, "HEALTH WIDTH", &health_width_px, 2, 12, 1, " px"),
+        toggle_item(0, "HEALTH NUMBER", &health_show_number),
+        choice_item(0, "HEALTH COLOR", &health_color_mode_index, onoff_color_options(), 2),
+        toggle_item(0, "HEALTH GRADIENT", &health_gradient),
+        choice_item(0, "STATIC HP COLOR", &health_color_index, esp_color_options(), 6),
+        range_item(0, "HEALTH OPACITY", &health_opacity_pct, 10, 100, 10, "%"),
+        toggle_item(0, "ARMOR BAR", &armor_enabled),
+        range_item(0, "ARMOR WIDTH", &armor_width_px, 2, 12, 1, " px"),
+        toggle_item(0, "ARMOR NUMBER", &armor_show_number),
+        range_item(0, "ARMOR OPACITY", &armor_opacity_pct, 10, 100, 10, "%"),
+        header_item(0, "// PLAYER INFO"),
+        toggle_item(0, "NAMES", &names_enabled),
+        range_item(0, "NAME SIZE", &name_font_px, 9, 22, 1, " px"),
+        choice_item(0, "NAME COLOR", &name_color_index, esp_color_options(), 6),
+        range_item(0, "NAME OPACITY", &name_opacity_pct, 10, 100, 10, "%"),
+        toggle_item(0, "WEAPONS", &weapons_enabled),
+        choice_item(0, "WEAPON COLOR", &weapon_color_index, esp_color_options(), 6),
+        range_item(0, "WEAPON OPACITY", &weapon_opacity_pct, 10, 100, 10, "%"),
+        toggle_item(0, "DISTANCE", &esp_distance),
+        choice_item(0, "DISTANCE UNIT", &distance_format_index, distance_unit_options(), 2),
+        choice_item(0, "DISTANCE COLOR", &distance_color_index, esp_color_options(), 6),
+        range_item(0, "DISTANCE OPACITY", &distance_opacity_pct, 10, 100, 10, "%"),
+        header_item(0, "// SKELETON & SNAPLINE"),
+        toggle_item(0, "SKELETON", &skeleton_enabled),
+        toggle_item(0, "SKELETON JOINTS", &skeleton_joints),
+        range_item(0, "SKELETON WIDTH", &skeleton_thickness_px, 1, 5, 1, " px"),
+        choice_item(0, "SKELETON COLOR", &skeleton_color_index, esp_color_options(), 6),
+        range_item(0, "SKELETON OPACITY", &skeleton_opacity_pct, 10, 100, 10, "%"),
+        toggle_item(0, "HEAD CIRCLE", &head_circle_enabled),
+        range_item(0, "HEAD RADIUS", &head_radius_px, 4, 20, 1, " px"),
+        range_item(0, "HEAD THICKNESS", &head_thickness_px, 1, 5, 1, " px"),
+        choice_item(0, "HEAD COLOR", &head_color_index, esp_color_options(), 6),
+        range_item(0, "HEAD OPACITY", &head_opacity_pct, 10, 100, 10, "%"),
+        toggle_item(0, "SNAPLINES", &esp_snaplines),
+        choice_item(0, "SNAPLINE FROM", &snapline_origin_index, snapline_origin_options(), 2),
+        choice_item(0, "SNAPLINE COLOR", &snapline_color_index, esp_color_options(), 6),
+        range_item(0, "SNAPLINE OPACITY", &snapline_opacity_pct, 10, 100, 10, "%"),
+        header_item(0, "// EXTRAS"),
+        toggle_item(0, "OFF-SCREEN ARROWS", &arrows_enabled),
+        toggle_item(0, "ARROW DISTANCE", &arrows_show_distance),
+        range_item(0, "ARROW SIZE", &arrows_size_px, 6, 30, 2, " px"),
+        choice_item(0, "ARROW COLOR", &arrow_color_index, esp_color_options(), 6),
+        range_item(0, "ARROW OPACITY", &arrows_opacity_pct, 10, 100, 10, "%"),
+        toggle_item(0, "VIEW DIRECTION", &view_direction_enabled),
+        range_item(0, "VIEW LENGTH", &view_length, 30, 250, 10, " u"),
+        choice_item(0, "VIEW COLOR", &view_color_index, esp_color_options(), 6),
+        range_item(0, "VIEW OPACITY", &view_opacity_pct, 10, 100, 10, "%"),
+        header_item(0, "// FILTERS & MISC"),
+        toggle_item(0, "TEAM CHECK", &team_check),
+        toggle_item(0, "VISIBLE CHECK", &visible_check),
+        toggle_item(0, "DORMANT CHECK", &dormant_check),
+        toggle_item(0, "DEAD CHECK", &dead_check),
+        range_item(0, "MAX DISTANCE", &max_distance_m, 50, 1000, 50, " m"),
+        toggle_item(0, "STREAM PROOF", &stream_proof),
+        range_item(0, "FADE SPEED", &fade_ms, 50, 1000, 50, " ms"),
+        range_item(0, "ANIM SPEED", &anim_speed_pct, 50, 200, 25, "%"),
+        toggle_item(0, "WATERMARK", &watermark),
+        toggle_item(0, "FPS COUNTER", &show_fps),
+        // VISUAL
+        toggle_item(kTabVisual, "ESP", &esp_enabled),
+        toggle_item(kTabVisual, "BOXES", &esp_boxes),
+        toggle_item(kTabVisual, "TEAMMATES", &esp_teammates),
+        toggle_item(kTabVisual, "CORNER ACCENTS", &esp_accents),
+        toggle_item(kTabVisual, "HEAD MARKER", &esp_head_marker),
+        toggle_item(kTabVisual, "SKELETON", &skeleton_enabled),
+        toggle_item(kTabVisual, "SKELETON JOINTS", &skeleton_joints),
+        toggle_item(kTabVisual, "ARMOR BARS", &armor_enabled),
+        toggle_item(kTabVisual, "NAMES", &names_enabled),
+        toggle_item(kTabVisual, "WEAPONS", &weapons_enabled),
+        toggle_item(kTabVisual, "OFF-SCREEN ARROWS", &arrows_enabled),
+        toggle_item(kTabVisual, "VIEW DIRECTION", &view_direction_enabled),
+        toggle_item(kTabVisual, "VISIBLE CHECK", &visible_check),
+        // MOVEMENT
+        toggle_item(kTabMovement, "KEY PANEL", &key_panel),
+        toggle_item(kTabMovement, "SPEEDOMETER", &speedometer),
+        // COMBAT
+        toggle_item(kTabCombat, "HEALTH BARS", &esp_health),
+        toggle_item(kTabCombat, "DISTANCE", &esp_distance),
+        toggle_item(kTabCombat, "CROSSHAIR", &esp_crosshair),
+        // RAGE
+        toggle_item(kTabRage, "SNAPLINES", &esp_snaplines),
+        toggle_item(kTabRage, "THICK FRAMES", &esp_thick),
+        // HUD
+        slider_item(kTabHud, "MENU SCALE", &menu_scale_index, menu_scale_options(), 5),
+        toggle_item(kTabHud, "WATERMARK", &watermark),
+        choice_item(kTabHud, "WM POSITION", &watermark_pos, watermark_pos_options(), 4),
+        range_item(kTabHud, "WM OPACITY", &wm_opacity, 0, 100, 10, "%"),
+        toggle_item(kTabHud, "WM PING", &watermark_ping),
+        toggle_item(kTabHud, "WM SPEED", &watermark_speed),
+        toggle_item(kTabHud, "FPS COUNTER", &show_fps),
+        range_item(kTabHud, "BG OPACITY", &bg_opacity, 5, 100, 5, "%"),
+        // SKINS
+        toggle_item(kTabSkins, "SKIN CHANGER", &skin_changer),
+        // CUSTOM
+        choice_item(kTabCustom, "ACCENT COLOR", &accent_index, accent_options(), 5),
+        range_item(kTabCustom, "GLOW INTENSITY", &glow_intensity, 0, 100, 5, "%"),
+        toggle_item(kTabCustom, "SCANLINES", &menu_scanlines),
+        range_item(kTabCustom, "SCANLINE LEVEL", &scanline_intensity, 0, 100, 10, "%"),
+        toggle_item(kTabCustom, "VIGNETTE", &vignette),
+        range_item(kTabCustom, "BORDER THICKNESS", &border_thickness, 1, 4, 1, " px"),
+        range_item(kTabCustom, "CORNER RADIUS", &corner_radius, 0, 20, 2, " px"),
+        range_item(kTabCustom, "FONT SIZE", &font_size, 10, 22, 1, " px"),
+        range_item(kTabCustom, "ANIMATION SPEED", &anim_speed, 50, 200, 25, "%"),
+        text_item(kTabCustom, "WATERMARK TEXT"),
+        choice_item(kTabCustom, "WATERMARK COLOR", &watermark_color_index,
+                    watermark_color_options(), 5),
+        toggle_item(kTabCustom, "SHOW KEYBINDS", &show_keybinds),
+        toggle_item(kTabCustom, "TERMINAL CURSOR", &terminal_cursor),
+        toggle_item(kTabCustom, "SECTION COLLAPSE", &section_collapse),
+        toggle_item(kTabCustom, "BLUR BACKGROUND", &blur_background),
+        // MISC
+        toggle_item(kTabMisc, "PANEL SHADOW", &menu_shadow),
+        action_item(kTabMisc, "PANIC // UNLOAD"),
+    };
+}
+
+inline int max_tab_rows() {
+    int counts[kTabCount] = {};
+    for (const MenuItem& item : menu_items()) {
+        if (item.tab >= 0 && item.tab < kTabCount) ++counts[item.tab];
+    }
+    int best = 0;
+    for (int count : counts) {
+        if (count > best) best = count;
+    }
+    return best;
+}
+
+inline int tab_row_count(int tab) {
+    int count = 0;
+    for (const MenuItem& item : menu_items()) {
+        if (item.tab == tab) ++count;
+    }
+    return (count + 1) / 2;
+}
+
+inline int max_tab_layout_rows() {
+    int best = 0;
+    for (int tab = 0; tab < kTabCount; ++tab) {
+        const int rows = section_collapsed[tab].load() ? 0 : tab_row_count(tab);
+        if (rows > best) best = rows;
+    }
+    return best;
+}
+
+inline std::vector<int> tab_item_indices(int tab) {
+    std::vector<int> indices;
+    const std::vector<MenuItem> items = menu_items();
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        if (items[i].tab == tab) indices.push_back(static_cast<int>(i));
+    }
+    return indices;
+}
+
+// Checkbox glyph shown in front of a row.
+inline const char* item_check_text(const MenuItem& item) {
+    if (item.kind == ItemKind::Choice) return "[>]";
+    if (item.kind == ItemKind::Slider || item.kind == ItemKind::Range) return "";
+    if (item.kind == ItemKind::Text) return "[T]";
+    if (item.kind == ItemKind::Action) return "[!]";
+    if (item.kind == ItemKind::Header) return "";
+    return item.value->load() ? "[x]" : "[ ]";
+}
+
+inline int clamp_range_index(const MenuItem& item, int value) {
+    if (value < item.min_value) value = item.min_value;
+    if (value > item.max_value) value = item.max_value;
+    if (item.step > 1) {
+        const int offset = (value - item.min_value) % item.step;
+        if (offset != 0) value += (item.step - offset);
+        if (value > item.max_value) value = item.max_value;
+    }
+    return value;
+}
+
+// Current option/value label for choice/slider/range rows.
+inline std::string item_option_text(const MenuItem& item) {
+    if (item.kind == ItemKind::Range && item.choice) {
+        const int value = clamp_range_index(item, item.choice->load());
+        return std::to_string(value) + item.unit;
+    }
+    if ((item.kind != ItemKind::Choice && item.kind != ItemKind::Slider) || !item.choice ||
+        !item.options) {
+        return std::string();
+    }
+    int index = item.choice->load();
+    if (index < 0 || index >= item.option_count) index = 0;
+    return item.options[index];
+}
+
+inline bool row_is_slider(const MenuItem& item) {
+    return item.kind == ItemKind::Slider || item.kind == ItemKind::Range;
+}
+
+inline bool row_is_active(const MenuItem& item) {
+    if (item.kind == ItemKind::Slider || item.kind == ItemKind::Range) return true;
+    if (item.kind == ItemKind::Choice) return true;
+    if (item.kind == ItemKind::Text) return true;
+    if (item.kind == ItemKind::Action) return true;
+    if (item.kind == ItemKind::Header) return false;
+    return item.value && item.value->load();
+}
+
+// Slider fraction (0..1) for the current value.
+inline double item_slider_fraction(const MenuItem& item) {
+    if (item.kind == ItemKind::Range && item.choice) {
+        const int span = item.max_value - item.min_value;
+        if (span <= 0) return 0.0;
+        const int value = clamp_range_index(item, item.choice->load());
+        return static_cast<double>(value - item.min_value) / static_cast<double>(span);
+    }
+    if (!item.choice || item.option_count <= 1) return 0.0;
+    int index = item.choice->load();
+    index = index < 0 ? 0 : (index >= item.option_count ? item.option_count - 1 : index);
+    return static_cast<double>(index) / static_cast<double>(item.option_count - 1);
+}
+
+// Sets a slider/range row from a 0..1 fraction (used while dragging).
+inline bool set_tab_row_fraction(int tab, int row, double fraction) {
+    if (row < 0 || fraction < 0.0) return false;
+    const std::vector<int> indices = tab_item_indices(tab);
+    if (row >= static_cast<int>(indices.size())) return false;
+    std::vector<MenuItem> items = menu_items();
+    MenuItem& item = items[static_cast<std::size_t>(indices[static_cast<std::size_t>(row)])];
+    if (fraction > 1.0) fraction = 1.0;
+    if (item.kind == ItemKind::Range && item.choice) {
+        const double raw = item.min_value + fraction * (item.max_value - item.min_value);
+        const double stepped =
+            std::round((raw - item.min_value) / std::max(1, item.step)) * std::max(1, item.step) +
+            item.min_value;
+        item.choice->store(clamp_range_index(item, static_cast<int>(std::lround(stepped))));
+        return true;
+    }
+    if (item.kind != ItemKind::Slider || !item.choice || item.option_count <= 1) return false;
+    const int index = static_cast<int>(std::lround(fraction * (item.option_count - 1)));
+    item.choice->store(std::clamp(index, 0, item.option_count - 1));
+    return true;
+}
+
+// Legacy name.
+inline bool set_tab_row_ratio(int tab, int row, double fraction) {
+    return set_tab_row_fraction(tab, row, fraction);
+}
+
+// Left click on a row: flips a toggle or cycles a choice.
+inline bool activate_tab_row(int tab, int row) {
+    if (row < 0) return false;
+    const std::vector<int> indices = tab_item_indices(tab);
+    if (row >= static_cast<int>(indices.size())) return false;
+    std::vector<MenuItem> items = menu_items();
+    MenuItem& item = items[static_cast<std::size_t>(indices[static_cast<std::size_t>(row)])];
+    if (item.kind == ItemKind::Header) return false;
+    if (item.kind == ItemKind::Choice && item.choice) {
+        int value = item.choice->load();
+        if (value < 0 || value >= item.option_count) value = 0;
+        item.choice->store((value + 1) % item.option_count);
+    } else if (item.value) {
+        item.value->store(!item.value->load());
+    }
+    return true;
+}
+
+inline bool toggle_tab_row(int tab, int row) { return activate_tab_row(tab, row); }
+
+inline int current_tab() {
+    const int tab = active_tab.load();
+    return tab >= 0 && tab < kTabCount ? tab : 0;
+}
+
+// Menu / HUD scale as a multiplier (1.0 = 100%).
+inline int menu_scale_percent() {
+    int index = menu_scale_index.load();
+    if (index < 0 || index > 4) index = 1;
+    return 75 + index * 25;
+}
+
+inline double menu_scale() {
+    return static_cast<double>(menu_scale_percent()) / 100.0;
+}
+
+// Font size multiplier relative to the default 13 px mono size.
+inline double font_factor() {
+    int size = font_size.load();
+    if (size < 10) size = 10;
+    if (size > 22) size = 22;
+    return static_cast<double>(size) / 13.0;
+}
+
+// Overall / watermark opacity 0..1.
+inline double window_opacity() {
+    int pct = wm_opacity.load();
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    return static_cast<double>(pct) / 100.0;
+}
+
+inline double watermark_opacity() { return window_opacity(); }
+
+// Menu panel background opacity 0..1.
+inline double background_opacity() {
+    int pct = bg_opacity.load();
+    if (pct < 5) pct = 5;
+    if (pct > 100) pct = 100;
+    return static_cast<double>(pct) / 100.0;
+}
+
+inline double glow_factor() {
+    int pct = glow_intensity.load();
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    return static_cast<double>(pct) / 100.0;
+}
+
+inline double scanline_factor() {
+    int pct = scanline_intensity.load();
+    if (pct < 0) pct = 0;
+    if (pct > 100) pct = 100;
+    return static_cast<double>(pct) / 100.0;
+}
+
+inline double animation_speed() {
+    int pct = anim_speed.load();
+    if (pct < 50) pct = 50;
+    if (pct > 200) pct = 200;
+    return static_cast<double>(pct) / 100.0;
+}
+
+inline int border_px() {
+    int px = border_thickness.load();
+    return std::clamp(px, 1, 4);
+}
+
+inline int corner_px() {
+    int px = corner_radius.load();
+    return std::clamp(px, 0, 20);
+}
+
+} // namespace cfg

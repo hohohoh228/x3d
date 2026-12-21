@@ -1,0 +1,6 @@
+build/
+cs2-cheat/build/
+*.o
+*.obj
+*.pdb
+*.tmp

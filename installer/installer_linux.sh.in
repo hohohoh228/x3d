@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# x3d installer for Linux (self-extracting)
+set -euo pipefail
+
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    R=$'\033[1;31m'
+    D=$'\033[2;31m'
+    B=$'\033[1m'
+    N=$'\033[0m'
+else
+    R=''; D=''; B=''; N=''
+fi
+
+XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+BIN_DIR="$HOME/.local/bin"
+APP_DIR="$XDG_DATA_HOME/applications"
+ICON_DIR="$XDG_DATA_HOME/icons/hicolor/256x256/apps"
+DATA_DIR="$XDG_DATA_HOME/x3d"
+BIN_PATH="$BIN_DIR/x3d"
+CHEAT_PATH="$BIN_DIR/cs2-cheat"
+CHEAT_LIB_PATH="$BIN_DIR/cs2-cheat.so"
+DESKTOP_PATH="$APP_DIR/x3d.desktop"
+ICON_PATH="$ICON_DIR/x3d.png"
+VERSION_FILE="$DATA_DIR/cheat_version.txt"
+OFFSETS_FILE="$DATA_DIR/offsets.ini"
+DESKTOP_DIR=""
+DESKTOP_LINK=""
+AUTO_RUN=0
+UNINSTALL=0
+
+usage() {
+    cat <<EOF
+x3d installer for Linux
+
+Usage: $(basename "$0") [--run | --uninstall]
+
+  --run         launch x3d after installation
+  --uninstall   remove x3d, cs2-cheat, cs2-cheat.so, its icon and shortcuts
+  -h, --help
+
+Installs:
+  $BIN_PATH
+  $CHEAT_PATH
+  $CHEAT_LIB_PATH
+  $DESKTOP_PATH
+  $ICON_PATH
+  ~/Desktop/x3d.desktop (if a Desktop folder exists)
+EOF
+}
+
+for arg in "$@"; do
+    case "$arg" in
+        --run) AUTO_RUN=1 ;;
+        --uninstall) UNINSTALL=1 ;;
+        -h|--help) usage; exit 0 ;;
+        *) printf '%s\n' "Unknown option: $arg" >&2; usage >&2; exit 2 ;;
+    esac
+done
+
+if [ "$(uname -s)" != "Linux" ]; then
+    printf '%s\n' "This installer is for Linux only." >&2
+    exit 1
+fi
+
+banner() {
+    printf '\n'
+    printf '%s\n' "${R}  ██╗  ██╗ ██████╗ ██████╗${N}"
+    printf '%s\n' "${R}  ╚██╗██╔╝ ╚════██╗██╔══██╗${N}"
+    printf '%s\n' "${R}   ╚███╔╝   █████╔╝██║  ██║${N}"
+    printf '%s\n' "${R}   ██╔██╗   ╚═══██╗██║  ██║${N}"
+    printf '%s\n' "${R}  ██╔╝ ██╗ ██████╔╝██████╔╝${N}"
+    printf '%s\n' "${R}  ╚═╝  ╚═╝ ╚═════╝ ╚═════╝${N}"
+    printf '  %s\n\n' "${D}x3d installer // linux x86_64 // v0.6.8${N}"
+}
+
+step_ok() { printf '  %s[ OK ]%s %s\n' "$R" "$N" "$1"; }
+step_info() { printf '  %s[ .. ]%s %s\n' "$D" "$N" "$1"; }
+step_warn() { printf '  %s[ !! ]%s %s\n' "$R" "$N" "$1"; }
+
+detect_desktop_dir() {
+    local dir=""
+    if command -v xdg-user-dir >/dev/null 2>&1; then
+        dir="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+    fi
+    if [ -z "$dir" ] || [ "$dir" = "$HOME" ]; then
+        dir="$HOME/Desktop"
+    fi
+    if [ -d "$dir" ]; then
+        DESKTOP_DIR="$dir"
+        DESKTOP_LINK="$dir/x3d.desktop"
+    fi
+}
+
+refresh_caches() {
+    if command -v update-desktop-database >/dev/null 2>&1; then
+        update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+    fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+        gtk-update-icon-cache -f -t "$XDG_DATA_HOME/icons/hicolor" >/dev/null 2>&1 || true
+    fi
+    if command -v kbuildsycoca6 >/dev/null 2>&1; then
+        kbuildsycoca6 >/dev/null 2>&1 || true
+    elif command -v kbuildsycoca5 >/dev/null 2>&1; then
+        kbuildsycoca5 >/dev/null 2>&1 || true
+    fi
+}
+
+write_desktop_file() {
+    local target="$1"
+    cat > "$target" <<EOF
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=x3d
+GenericName=x3d CS2 injector + cheat
+Comment=x3d red/black terminal menu and cs2-cheat
+Exec="$BIN_PATH"
+Icon=x3d
+Terminal=false
+Categories=Utility;
+StartupNotify=false
+StartupWMClass=x3d
+EOF
+}
+
+banner
+detect_desktop_dir
+
+if [ "$UNINSTALL" = "1" ]; then
+    removed=0
+    for file in "$BIN_PATH" "$CHEAT_PATH" "$CHEAT_LIB_PATH" "$DESKTOP_PATH" "$ICON_PATH" "$DESKTOP_LINK" "$VERSION_FILE" "$OFFSETS_FILE"; do
+        if [ -n "$file" ] && [ -e "$file" ]; then
+            rm -f "$file"
+            step_ok "removed $file"
+            removed=1
+        fi
+    done
+    rmdir "$DATA_DIR" 2>/dev/null || true
+    refresh_caches
+    if [ "$removed" = "0" ]; then
+        step_info "nothing to remove (x3d is not installed for this user)"
+    else
+        step_ok "x3d uninstalled"
+    fi
+    printf '\n'
+    exit 0
+fi
+
+TMP_ROOT="$(mktemp -d "${TMPDIR:-/tmp}/x3d-install.XXXXXX")"
+cleanup() { rm -rf "$TMP_ROOT"; }
+trap cleanup EXIT
+
+step_info "extracting payload..."
+if ! awk '/^__X3D_PAYLOAD__$/{found=1; next} found' "$0" | base64 -d | tar -xzf - -C "$TMP_ROOT"; then
+    step_warn "failed to extract payload"
+    exit 1
+fi
+
+if [ ! -f "$TMP_ROOT/x3d" ]; then
+    step_warn "payload does not contain x3d binary"
+    exit 1
+fi
+step_ok "payload extracted"
+
+mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR" "$DATA_DIR"
+
+install -m 0755 "$TMP_ROOT/x3d" "$BIN_PATH"
+step_ok "installed injector -> $BIN_PATH"
+
+if [ -f "$TMP_ROOT/cs2-cheat" ]; then
+    install -m 0755 "$TMP_ROOT/cs2-cheat" "$CHEAT_PATH"
+    printf 'v0.6.8\n' > "$VERSION_FILE"
+    step_ok "installed cheat    -> $CHEAT_PATH"
+else
+    step_warn "payload does not contain cs2-cheat; cheat binary skipped"
+fi
+
+if [ -f "$TMP_ROOT/cs2-cheat.so" ]; then
+    install -m 0755 "$TMP_ROOT/cs2-cheat.so" "$CHEAT_LIB_PATH"
+    step_ok "installed injector lib -> $CHEAT_LIB_PATH"
+else
+    step_warn "payload does not contain cs2-cheat.so; native injection library skipped"
+fi
+
+install -m 0644 "$TMP_ROOT/x3d.png" "$ICON_PATH"
+step_ok "installed icon     -> $ICON_PATH"
+
+write_desktop_file "$DESKTOP_PATH"
+chmod 0644 "$DESKTOP_PATH"
+step_ok "created menu entry -> $DESKTOP_PATH"
+
+if [ -n "$DESKTOP_LINK" ]; then
+    write_desktop_file "$DESKTOP_LINK"
+    chmod 0755 "$DESKTOP_LINK"
+    if command -v gio >/dev/null 2>&1; then
+        gio set "$DESKTOP_LINK" metadata::trusted true >/dev/null 2>&1 || true
+    fi
+    step_ok "created desktop shortcut -> $DESKTOP_LINK"
+else
+    step_info "no Desktop folder found; skipped desktop shortcut"
+fi
+
+refresh_caches
+
+if command -v ldconfig >/dev/null 2>&1; then
+    if ! ldconfig -p 2>/dev/null | grep -F 'libgtk-3.so' >/dev/null; then
+        step_warn "libgtk-3 not found; install GTK 3 to run x3d"
+    fi
+fi
+
+case ":$PATH:" in
+    *":$BIN_DIR:"*) ;;
+    *) step_info "note: $BIN_DIR is not in PATH; launch x3d from the app menu, the desktop shortcut or run: $BIN_PATH" ;;
+esac
+
+step_ok "installation complete"
+
+if [ "$AUTO_RUN" = "0" ] && [ -t 0 ] && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+    printf '\n  Launch x3d now? [Y/n] '
+    read -r answer || answer="n"
+    case "$answer" in
+        ""|y|Y|yes|YES) AUTO_RUN=1 ;;
+    esac
+fi
+
+if [ "$AUTO_RUN" = "1" ]; then
+    if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+        step_warn "no graphical session detected; not launching"
+    else
+        if command -v setsid >/dev/null 2>&1; then
+            setsid "$BIN_PATH" >/dev/null 2>&1 < /dev/null &
+        else
+            nohup "$BIN_PATH" >/dev/null 2>&1 < /dev/null &
+        fi
+        disown 2>/dev/null || true
+        step_ok "launched x3d"
+    fi
+fi
+
+printf '\n  %sx3d%s is now installed as a desktop application.\n' "$B" "$N"
+printf '  Launch it from the application menu or the desktop shortcut.\n'
+printf '  To uninstall, run: %s --uninstall\n\n' "$(basename "$0")"
+exit 0
+__X3D_PAYLOAD__
