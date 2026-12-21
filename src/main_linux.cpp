@@ -473,15 +473,16 @@ void schedule_restart(Ui* ui) {
     }
 }
 
-void start_operation(Ui* ui, x3d::Op op) {
+void start_operation(Ui* ui, x3d::Op op, bool auto_mode = false) {
     if (ui->state.busy() || ui->restart_pending) return;
     ui->state.start(op);
     if (op == x3d::Op::Update) {
         const std::string local_app_version = ui->state.local_app_version;
         const std::string local_cheat_version = ui->local_cheat_version;
         ui->update_job = x3d::start_job<updater::MenuUpdateResult>(
-            [local_app_version, local_cheat_version]() {
-                return updater::update_everything(local_app_version, local_cheat_version);
+            [local_app_version, local_cheat_version, auto_mode]() {
+                return updater::update_everything(local_app_version, local_cheat_version,
+                                                  !auto_mode);
             });
     } else if (op == x3d::Op::Inject) {
         ui->inject_job = x3d::start_job<x3d::InjectResult>([]() {
@@ -580,7 +581,7 @@ gboolean on_cursor_tick(gpointer data) {
             if (!ui->auto_update_attempted && release_differs && !ui->state.busy() &&
                 !ui->restart_pending) {
                 ui->auto_update_attempted = true;
-                start_operation(ui, x3d::Op::Update);
+                start_operation(ui, x3d::Op::Update, true);
             }
             update_ui(ui);
         }

@@ -122,10 +122,25 @@ inline bool apply_update_result(AppState& state, const updater::MenuUpdateResult
     state.latest_app_version = manifest.version;
     state.latest_cheat_version = manifest.cheat_version;
 
-    // --- x3d application: never auto-updated -----------------------------
+    // --- x3d application (only updated by manual UPDATE) -----------------
+    bool app_installed = false;
+    if (!result.app.ok) {
+        state.add_log(" !! ", LogKind::Error,
+                      "x3d update failed: " + detail::short_text(result.app.error, 44));
+    } else if (result.app.updated) {
+        std::string commit_error;
+        if (updater::commit_app_update(result.app, &commit_error)) {
+            app_installed = true;
+            state.local_app_version = result.app.version;
+            state.add_log(" OK ", LogKind::Ok, "x3d updated -> " + result.app.version);
+        } else {
+            state.add_log(" !! ", LogKind::Error,
+                          "x3d replace failed: " + detail::short_text(commit_error, 38));
+        }
+    } else if (!result.app.version.empty()) {
+        state.local_app_version = result.app.version;
+    }
     state.app_outdated = false;
-    state.local_app_version = result.app.version.empty() ? state.local_app_version
-                                                          : result.app.version;
 
     // --- cheat self-update -----------------------------------------------
     bool cheat_updated = false;
@@ -156,9 +171,13 @@ inline bool apply_update_result(AppState& state, const updater::MenuUpdateResult
     state.cheat_outdated =
         updater::versions_differ(manifest.cheat_version, state.local_cheat_version);
 
-    // Injector/app and icons are intentionally not changed.
-    const bool restart_needed = false;
-    if (result.ok) {
+    if (result.icon.ok && result.icon.updated) {
+        state.add_log(" OK ", LogKind::Ok, "icons updated");
+    }
+    const bool restart_needed = app_installed;
+    if (restart_needed) {
+        state.add_log(" .. ", LogKind::Info, "restarting x3d...");
+    } else if (result.ok) {
         state.add_log(" OK ", LogKind::Ok, "cheat files synced from release");
     }
 

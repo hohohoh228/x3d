@@ -142,6 +142,7 @@ UpdateCheckResult check_for_updates(const std::string& local_app_version,
 // and the icons from the latest GitHub release. Offsets (cs2-dumper) are
 // NOT touched here: cs2-cheat refreshes them automatically on every launch.
 MenuUpdateResult update_everything(const std::string& local_app_version,
-                                   const std::string& local_cheat_version);
+                                   const std::string& local_cheat_version,
+                                   bool include_app = true);
 
 } // namespace updater

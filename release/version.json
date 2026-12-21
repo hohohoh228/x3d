@@ -9,5 +9,5 @@
   "linux_app_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d-linux",
   "windows_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.ico",
   "linux_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.png",
-  "notes": "v0.9.6: startup cs2-dumper offset check restored in x3d. Release auto-update is limited to cheat files only: if release cheat_version differs from local cheat_version.txt, x3d downloads and replaces cs2-cheat, cs2-cheat.so (Linux) / cs2-cheat.dll (Windows) and cheat_version.txt; x3d itself, installers, icons, injection logic and the dumper check are NOT modified. UPDATE button performs the same cheat-only sync. Backup of v0.9.4 saved as x3d-backup-v0.9.4-20261221.tar.gz and git branch backup/v0.9.4."
+  "notes": "v0.9.6: x3d reads manifest from both main/release/version.json (raw GitHub) and releases/latest/download/version.json, picking the newer one. Editing release/version.json in the GitHub repo folder now triggers auto-update of cheat files when cheat_version differs from cheat_version.txt (cs2-cheat, cs2-cheat.so/.dll, cheat_version.txt; x3d/injector/icons/dumper check untouched by auto-update). Manual UPDATE also updates x3d app and icons. cs2-dumper offset check runs on startup. Backup of v0.9.4 at x3d-backup-v0.9.4-20261221.tar.gz and branch backup/v0.9.4."
 }

@@ -33,6 +33,10 @@ constexpr const char* kClientDllUrl =
     "https://raw.githubusercontent.com/a2x/cs2-dumper/main/output/client_dll.hpp";
 constexpr const char* kManifestUrl =
     "https://github.com/hohohoh228/x3d/releases/latest/download/version.json";
+// Manifest from the repository folder release/version.json: editing the number
+// there (via GitHub web UI / git) is picked up as well.
+constexpr const char* kRepoManifestUrl =
+    "https://raw.githubusercontent.com/hohohoh228/x3d/main/release/version.json";
 
 UpdateResult failure(const std::string& error) {
     UpdateResult result;
@@ -264,19 +268,10 @@ bool versions_differ(const std::string& remote, const std::string& local) {
     return r != l;
 }
 
-ManifestResult fetch_manifest() {
-    ManifestResult result;
-    std::string body;
-    std::string error;
-    if (!offsets::http::get(kManifestUrl, body, error)) {
-        result.error = error;
-        return result;
-    }
-
-    Manifest manifest;
+bool parse_manifest_body(const std::string& body, Manifest& manifest, std::string& error) {
     if (!json_get_string(body, "version", manifest.version)) {
-        result.error = "invalid manifest";
-        return result;
+        error = "invalid manifest";
+        return false;
     }
     json_get_string(body, "cheat_version", manifest.cheat_version);
     if (manifest.cheat_version.empty()) manifest.cheat_version = manifest.version;
@@ -289,14 +284,42 @@ ManifestResult fetch_manifest() {
     json_get_string(body, "windows_icon_url", manifest.windows_icon_url);
     json_get_string(body, "linux_icon_url", manifest.linux_icon_url);
     json_get_string(body, "notes", manifest.notes);
+    if (manifest.cheat_version.empty() ||
+        (manifest.windows_url.empty() && manifest.linux_url.empty())) {
+        error = "manifest is incomplete";
+        return false;
+    }
+    return true;
+}
 
-    if (manifest.cheat_version.empty() || (manifest.windows_url.empty() && manifest.linux_url.empty())) {
-        result.error = "manifest is incomplete";
+ManifestResult fetch_manifest() {
+    ManifestResult result;
+    std::string repo_body, release_body, repo_error, release_error;
+    const bool have_repo = offsets::http::get(kRepoManifestUrl, repo_body, repo_error);
+    const bool have_release = offsets::http::get(kManifestUrl, release_body, release_error);
+
+    Manifest repo_manifest, release_manifest;
+    const bool repo_ok = have_repo &&
+                         parse_manifest_body(repo_body, repo_manifest, repo_error);
+    const bool release_ok = have_release &&
+                            parse_manifest_body(release_body, release_manifest, release_error);
+
+    if (!repo_ok && !release_ok) {
+        result.error = release_error.empty() ? repo_error : release_error;
         return result;
     }
-
+    if (repo_ok && release_ok) {
+        // Pick the newer manifest: release/version.json in main usually carries
+        // the edited cheat_version, while the release asset carries the rest.
+        const bool repo_newer =
+            is_newer_version(repo_manifest.cheat_version, release_manifest.cheat_version) ||
+            (!versions_differ(repo_manifest.cheat_version, release_manifest.cheat_version) &&
+             is_newer_version(repo_manifest.version, release_manifest.version));
+        result.manifest = repo_newer ? repo_manifest : release_manifest;
+    } else {
+        result.manifest = repo_ok ? repo_manifest : release_manifest;
+    }
     result.ok = true;
-    result.manifest = manifest;
     return result;
 }
 
@@ -450,7 +473,8 @@ UpdateCheckResult check_for_updates(const std::string& local_app_version,
 }
 
 MenuUpdateResult update_everything(const std::string& local_app_version,
-                                   const std::string& local_cheat_version) {
+                                   const std::string& local_cheat_version,
+                                   bool include_app) {
     MenuUpdateResult result;
     result.manifest = fetch_manifest();
 
@@ -574,13 +598,15 @@ MenuUpdateResult update_everything(const std::string& local_app_version,
 #endif
 
         // --- x3d application binary -------------------------------------
-        // Intentionally NOT updated: the injector/app stays exactly as installed.
+        // Auto-update (include_app=false) leaves the injector untouched; manual
+        // UPDATE (include_app=true) may update x3d itself as before.
         AppUpdateResult& app = result.app;
         app.path = app_binary_path();
-        app.ok = true;
-        app.up_to_date = true;
-        app.version = local_app_version;
-#if 0
+        if (!include_app) {
+            app.ok = true;
+            app.up_to_date = true;
+            app.version = local_app_version;
+        } else {
 #if defined(_WIN32)
         const std::string& app_url = manifest.windows_app_url;
 #else
@@ -617,14 +643,14 @@ MenuUpdateResult update_everything(const std::string& local_app_version,
                 }
             }
         }
-#endif
+        }
 
         // --- Application icon -------------------------------------------
-        // Intentionally NOT updated (part of the injector/app).
         IconUpdateResult& icon = result.icon;
-        icon.ok = true;
-        icon.updated = false;
-#if 0
+        if (!include_app) {
+            icon.ok = true;
+            icon.updated = false;
+        } else {
 #if defined(_WIN32)
         const std::string& icon_url = manifest.windows_icon_url;
 #else
@@ -660,11 +686,11 @@ MenuUpdateResult update_everything(const std::string& local_app_version,
                 }
             }
         }
-#endif
+        }
     }
 
     result.ok = result.manifest.ok && result.cheat.ok && result.cheat.dll_ok &&
-                result.cheat.so_ok;
+                result.cheat.so_ok && (!include_app || (result.app.ok && result.icon.ok));
     return result;
 }
 

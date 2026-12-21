@@ -529,15 +529,16 @@ void schedule_restart(HWND hwnd) {
     InvalidateRect(hwnd, nullptr, FALSE);
 }
 
-void start_operation(HWND hwnd, x3d::Op op) {
+void start_operation(HWND hwnd, x3d::Op op, bool auto_mode = false) {
     if (g_ui.state.busy() || g_ui.restart_pending) return;
     g_ui.state.start(op);
     if (op == x3d::Op::Update) {
         const std::string local_app_version = g_ui.state.local_app_version;
         const std::string local_cheat_version = g_ui.local_cheat_version;
         g_ui.update_job = x3d::start_job<updater::MenuUpdateResult>(
-            [local_app_version, local_cheat_version]() {
-                return updater::update_everything(local_app_version, local_cheat_version);
+            [local_app_version, local_cheat_version, auto_mode]() {
+                return updater::update_everything(local_app_version, local_cheat_version,
+                                                  !auto_mode);
             });
     } else if (op == x3d::Op::Inject) {
         g_ui.inject_job = x3d::start_job<x3d::InjectResult>([]() {
@@ -716,7 +717,7 @@ LRESULT CALLBACK window_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam) 
                         if (!g_ui.auto_update_attempted && release_differs &&
                             !g_ui.state.busy() && !g_ui.restart_pending) {
                             g_ui.auto_update_attempted = true;
-                            start_operation(hwnd, x3d::Op::Update);
+                            start_operation(hwnd, x3d::Op::Update, true);
                         }
                         InvalidateRect(hwnd, nullptr, FALSE);
                     }

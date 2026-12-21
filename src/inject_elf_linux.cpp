@@ -33,7 +33,7 @@ struct MapRegion {
     std::uintptr_t end = 0;
     std::uintptr_t offset = 0;
     std::string path;
-    //std::string resolved_path;
+    std::string resolved_path;
 };
 
 std::string trim_left(std::string text) {
