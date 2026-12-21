@@ -22,4 +22,8 @@ struct SkinApplyResult {
 SkinApplyResult run_skin_changer(const memory::Memory& mem, std::uintptr_t client_base,
                                  std::uintptr_t local_pawn);
 
+// Restores the RegenerateWeaponSkins patch / legacy convar and drops cached
+// state (called when SKIN_CHANGER is disabled or the cheat stops).
+void reset_skin_changer(const memory::Memory& mem);
+
 } // namespace features

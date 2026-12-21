@@ -1,6 +1,6 @@
 {
-  "version": "v0.9.2",
-  "cheat_version": "v0.9.2",
+  "version": "v0.9.3",
+  "cheat_version": "v0.9.3",
   "windows_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.exe",
   "windows_dll_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.dll",
   "linux_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat",
@@ -9,5 +9,5 @@
   "linux_app_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d-linux",
   "windows_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.ico",
   "linux_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.png",
-  "notes": "v0.9.2: ESP projection ported from Osiris (8-corner OBB bounding box -> screen min/max + 3D vertices; new box styles 3D and 3D CORNERS). Skin changer ported from FemboyChanger logic (CPlayer_WeaponServices::m_hMyWeapons -> C_EconItemView/C_EconEntity fallback paint kit/seed/wear/StatTrak, in-place CAttributeList updates, knife definition swap, gloves via C_CSPlayerPawn::m_EconGloves/m_bNeedToReApplyGloves). LOADOUT -> SKIN_CHANGER menu with embedded catalog of 63 weapons and 2106 skins, WEAR, PATTERN SEED, STATTRACK and STATTRACK COUNT; skin_* settings persisted in overlay.json. Schema offsets from cs2-dumper (client_dll.hpp 2026-11-24, offsets.hpp 2026-12-08)."
+  "notes": "v0.9.3: toggle switches now update [ON]/[OFF] immediately on click (Linux layout refresh on module/option change). ESP bounds read from C_BaseEntity::m_pCollision -> CCollisionProperty::m_vecMins/m_vecMaxs (cs2-dumper) with Osiris 8-corner OBB projection + 3D/3D CORNERS styles. Aimbot uses CCSGOInput::m_angViewAngles (pCSGOInput at client+dwCSGOInput, field +0x688) plus dwViewAngles. Skin changer completed from FemboyChanger source: AttributeManager.Create/UpdateInPlace (CEconItemAttribute 72 bytes, external-const buffer marker), RegenerateWeaponSkins signature patch, ModelSwap SetModel (direct in-process virtual calls or Windows remote stub), weapon_skin_force_legacy convar scan; reset on disable/panic. Runtime offsets parsing extended with dwCSGOInput, m_pCollision, m_vecMins, m_vecMaxs (verified against cs2-dumper 2026-12-08 / client_dll 2026-11-24)."
 }

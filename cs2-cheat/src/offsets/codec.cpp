@@ -266,6 +266,8 @@ bool parse_offsets_hpp(const std::string& text, Snapshot& out, std::string* erro
             got_view_matrix = true;
         } else if (name == "dwViewAngles") {
             out.dwViewAngles = value;
+        } else if (name == "dwCSGOInput") {
+            out.dwCSGOInput = value;
         }
     }
 
@@ -325,12 +327,20 @@ bool parse_client_dll_hpp(const std::string& text, Snapshot& out, std::string* e
                 out.m_pGameSceneNode = value;
             } else if (name == "m_lifeState") {
                 out.m_lifeState = value;
+            } else if (name == "m_pCollision") {
+                out.m_pCollision = value;
             }
         } else if (scope == "CGameSceneNode") {
             if (name == "m_vecAbsOrigin") {
                 out.m_vecAbsOrigin = value;
             } else if (name == "m_bDormant") {
                 out.m_bDormant = value;
+            }
+        } else if (scope == "CCollisionProperty") {
+            if (name == "m_vecMins") {
+                out.m_vecMins = value;
+            } else if (name == "m_vecMaxs") {
+                out.m_vecMaxs = value;
             }
         } else if (scope == "CCSPlayerController" || scope == "C_CSPlayerController") {
             if (name == "m_hPlayerPawn") {
@@ -368,6 +378,7 @@ std::string serialize(const Snapshot& snapshot) {
     add("dwLocalPlayerPawn", snapshot.dwLocalPlayerPawn);
     add("dwViewMatrix", snapshot.dwViewMatrix);
     add("dwViewAngles", snapshot.dwViewAngles);
+    add("dwCSGOInput", snapshot.dwCSGOInput);
     add("m_iHealth", snapshot.m_iHealth);
     add("m_iTeamNum", snapshot.m_iTeamNum);
     add("m_hPlayerPawn", snapshot.m_hPlayerPawn);
@@ -377,6 +388,9 @@ std::string serialize(const Snapshot& snapshot) {
     add("m_lifeState", snapshot.m_lifeState);
     add("m_vecAbsVelocity", snapshot.m_vecAbsVelocity);
     add("m_iPing", snapshot.m_iPing);
+    add("m_pCollision", snapshot.m_pCollision);
+    add("m_vecMins", snapshot.m_vecMins);
+    add("m_vecMaxs", snapshot.m_vecMaxs);
     return out;
 }
 
@@ -394,6 +408,7 @@ bool deserialize(const std::string& text, Snapshot& out, std::string* error) {
         {"dwLocalPlayerPawn", &out.dwLocalPlayerPawn, false, true},
         {"dwViewMatrix", &out.dwViewMatrix, false, true},
         {"dwViewAngles", &out.dwViewAngles, false, false},
+        {"dwCSGOInput", &out.dwCSGOInput, false, false},
         {"m_iHealth", &out.m_iHealth, false, true},
         {"m_iTeamNum", &out.m_iTeamNum, false, true},
         {"m_hPlayerPawn", &out.m_hPlayerPawn, false, false},
@@ -403,6 +418,9 @@ bool deserialize(const std::string& text, Snapshot& out, std::string* error) {
         {"m_lifeState", &out.m_lifeState, false, false},
         {"m_vecAbsVelocity", &out.m_vecAbsVelocity, false, false},
         {"m_iPing", &out.m_iPing, false, false},
+        {"m_pCollision", &out.m_pCollision, false, false},
+        {"m_vecMins", &out.m_vecMins, false, false},
+        {"m_vecMaxs", &out.m_vecMaxs, false, false},
     };
 
     std::size_t pos = 0;

@@ -143,6 +143,86 @@ bool Memory::write_raw(std::uintptr_t address, const void* buffer, std::size_t s
     return written == size;
 }
 
+bool Memory::module_bounds(const std::string& module_name, std::uintptr_t& base,
+                           std::size_t& size) const {
+    base = 0;
+    size = 0;
+    if (!is_attached()) return false;
+    const std::wstring target = widen(module_name);
+    if (target.empty()) return false;
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32,
+                                               static_cast<DWORD>(pid_));
+    if (snapshot == INVALID_HANDLE_VALUE) return false;
+    MODULEENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    bool found = false;
+    if (Module32FirstW(snapshot, &entry)) {
+        do {
+            if (name_matches(entry.szModule, target)) {
+                base = reinterpret_cast<std::uintptr_t>(entry.modBaseAddr);
+                size = static_cast<std::size_t>(entry.modBaseSize);
+                found = true;
+                break;
+            }
+        } while (Module32NextW(snapshot, &entry));
+    }
+    CloseHandle(snapshot);
+    return found;
+}
+
+bool Memory::is_self() const {
+    return is_attached() && pid_ == GetCurrentProcessId();
+}
+
+std::uintptr_t Memory::allocate(std::size_t size, bool executable) const {
+    if (!is_attached() || size == 0) return 0;
+    void* ptr = VirtualAllocEx(static_cast<HANDLE>(handle_), nullptr, size,
+                               MEM_COMMIT | MEM_RESERVE,
+                               executable ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE);
+    return reinterpret_cast<std::uintptr_t>(ptr);
+}
+
+void Memory::free_memory(std::uintptr_t address) const {
+    if (!is_attached() || address == 0) return;
+    VirtualFreeEx(static_cast<HANDLE>(handle_), reinterpret_cast<void*>(address), 0, MEM_RELEASE);
+}
+
+bool Memory::write_protected(std::uintptr_t address, const void* buffer, std::size_t size) const {
+    if (!is_attached() || !buffer || size == 0) return false;
+    DWORD old_protect = 0;
+    if (!VirtualProtectEx(static_cast<HANDLE>(handle_), reinterpret_cast<void*>(address), size,
+                          PAGE_EXECUTE_READWRITE, &old_protect)) {
+        return false;
+    }
+    SIZE_T written = 0;
+    const BOOL ok = WriteProcessMemory(static_cast<HANDLE>(handle_),
+                                       reinterpret_cast<void*>(address), buffer, size, &written);
+    DWORD ignored = 0;
+    VirtualProtectEx(static_cast<HANDLE>(handle_), reinterpret_cast<void*>(address), size,
+                     old_protect, &ignored);
+    return ok && written == size;
+}
+
+bool Memory::call_function(std::uintptr_t address, std::uintptr_t arg) const {
+    if (!is_attached() || address == 0) return false;
+    HANDLE thread = CreateRemoteThread(static_cast<HANDLE>(handle_), nullptr, 0,
+                                       reinterpret_cast<LPTHREAD_START_ROUTINE>(address),
+                                       reinterpret_cast<LPVOID>(arg), 0, nullptr);
+    if (!thread) return false;
+    const DWORD wait = WaitForSingleObject(thread, 5000);
+    CloseHandle(thread);
+    return wait == WAIT_OBJECT_0;
+}
+
+bool Memory::call_stub(const void* code, std::size_t size) const {
+    if (!is_attached() || !code || size == 0) return false;
+    const std::uintptr_t stub = allocate(size, true);
+    if (stub == 0) return false;
+    const bool ok = write_raw(stub, code, size) && call_function(stub);
+    free_memory(stub);
+    return ok;
+}
+
 std::uintptr_t Memory::module_base(const std::string& module_name) const {
     if (!is_attached()) return 0;
     const std::wstring target = widen(module_name);

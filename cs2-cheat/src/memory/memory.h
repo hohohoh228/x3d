@@ -31,6 +31,21 @@ public:
     bool write_raw(std::uintptr_t address, const void* buffer, std::size_t size) const;
 
     std::uintptr_t module_base(const std::string& module_name) const;
+    // Full mapped range of a module (base + image size).
+    bool module_bounds(const std::string& module_name, std::uintptr_t& base,
+                       std::size_t& size) const;
+
+    // True when the Memory object refers to the current process (injected DLL /
+    // dlopen'ed .so build), so game functions can be called directly.
+    bool is_self() const;
+
+    // Allocation / code-execution helpers for the skin changer (FemboyChanger
+    // logic: attribute lists, RegenerateWeaponSkins call, SetModel stub).
+    std::uintptr_t allocate(std::size_t size, bool executable = false) const;
+    void free_memory(std::uintptr_t address) const;
+    bool write_protected(std::uintptr_t address, const void* buffer, std::size_t size) const;
+    bool call_function(std::uintptr_t address, std::uintptr_t arg = 0) const;
+    bool call_stub(const void* code, std::size_t size) const;
 
     template <typename T>
     bool read(std::uintptr_t address, T& out) const {

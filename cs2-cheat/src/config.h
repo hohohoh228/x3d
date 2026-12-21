@@ -12,7 +12,7 @@
 
 namespace cfg {
 
-inline constexpr const char* kVersion = "v0.9.2";
+inline constexpr const char* kVersion = "v0.9.3";
 
 // ---------------------------------------------------------------------------
 // Runtime settings toggled from the in-game overlay menu. Atomic because the

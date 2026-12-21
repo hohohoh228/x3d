@@ -121,6 +121,7 @@ bool same_offsets(const offsets::Snapshot& a, const offsets::Snapshot& b) {
            a.dwLocalPlayerPawn == b.dwLocalPlayerPawn &&
            a.dwViewMatrix == b.dwViewMatrix &&
            a.dwViewAngles == b.dwViewAngles &&
+           a.dwCSGOInput == b.dwCSGOInput &&
            a.m_iHealth == b.m_iHealth &&
            a.m_iTeamNum == b.m_iTeamNum &&
            a.m_hPlayerPawn == b.m_hPlayerPawn &&
@@ -129,7 +130,10 @@ bool same_offsets(const offsets::Snapshot& a, const offsets::Snapshot& b) {
            a.m_bDormant == b.m_bDormant &&
            a.m_lifeState == b.m_lifeState &&
            a.m_vecAbsVelocity == b.m_vecAbsVelocity &&
-           a.m_iPing == b.m_iPing;
+           a.m_iPing == b.m_iPing &&
+           a.m_pCollision == b.m_pCollision &&
+           a.m_vecMins == b.m_vecMins &&
+           a.m_vecMaxs == b.m_vecMaxs;
 }
 
 bool has_binary_magic(const std::string& body) {

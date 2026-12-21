@@ -28,6 +28,10 @@ namespace {
 // Runtime-updated values from offsets.ini / UPDATE take priority when set.
 constexpr std::uintptr_t kDwEntityList = 0x27145B0;
 constexpr std::uintptr_t kDwViewAngles = 0x2574BE8;
+constexpr std::uintptr_t kDwCSGOInput = 0x2574560;
+// CCSGOInput::m_angViewAngles (cs2-sdk.com/raw/engine/ccsgoinput.h, verified
+// on build 2000914). pCSGOInput is the global pointer at client+dwCSGOInput.
+constexpr std::uintptr_t kCCSGOInputViewAngles = 0x688;
 constexpr std::uintptr_t kDwViewMatrix = 0x25643D0;
 constexpr std::uintptr_t kM_hPlayerPawn = 0x92C;
 constexpr std::uintptr_t kM_pGameSceneNode = 0x330;
@@ -221,8 +225,29 @@ AimResult run_aimbot(const memory::Memory& mem, const AimInput& in) {
 
     const std::uintptr_t angles_off = rva_or(offsets::dwViewAngles, kDwViewAngles);
     const std::uintptr_t angles_addr = in.client_base + angles_off;
+
+    // Live view angles: prefer CCSGOInput::m_angViewAngles (the object the
+    // input system actually reads/writes each frame), fall back to dwViewAngles.
+    std::uintptr_t live_angles_addr = 0;
+    const std::uintptr_t input_off = rva_or(offsets::dwCSGOInput, kDwCSGOInput);
+    std::uintptr_t input_ptr = 0;
+    if (mem.read(in.client_base + input_off, input_ptr) && valid_pointer(input_ptr)) {
+        const std::uintptr_t candidate = input_ptr + kCCSGOInputViewAngles;
+        float probe[3] = {};
+        if (mem.read_raw(candidate, probe, sizeof(probe)) && std::isfinite(probe[0]) &&
+            std::isfinite(probe[1]) && std::fabs(probe[0]) <= 360.0f &&
+            std::fabs(probe[1]) <= 720.0f) {
+            live_angles_addr = candidate;
+        }
+    }
     float current_angles[3] = {};
-    if (!mem.read_raw(angles_addr, current_angles, sizeof(current_angles))) return result;
+    bool have_angles = false;
+    if (live_angles_addr != 0 && mem.read_raw(live_angles_addr, current_angles, sizeof(current_angles))) {
+        have_angles = true;
+    } else if (mem.read_raw(angles_addr, current_angles, sizeof(current_angles))) {
+        have_angles = true;
+    }
+    if (!have_angles) return result;
     if (!std::isfinite(current_angles[0]) || !std::isfinite(current_angles[1])) return result;
 
     const std::uintptr_t list_off = rva_or(offsets::dwEntityList, kDwEntityList);
@@ -344,7 +369,14 @@ AimResult run_aimbot(const memory::Memory& mem, const AimInput& in) {
         new_pitch = std::clamp(desired_pitch, -89.0f, 89.0f);
     }
     const float out_angles[3] = {new_pitch, new_yaw, current_angles[2]};
-    result.wrote = mem.write_raw(angles_addr, out_angles, sizeof(out_angles));
+    bool wrote = false;
+    if (live_angles_addr != 0) {
+        wrote |= mem.write_raw(live_angles_addr, out_angles, sizeof(out_angles));
+    }
+    if (angles_addr != live_angles_addr) {
+        wrote |= mem.write_raw(angles_addr, out_angles, sizeof(out_angles));
+    }
+    result.wrote = wrote;
     return result;
 }
 

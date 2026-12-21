@@ -13,6 +13,7 @@ extern std::uintptr_t dwLocalPlayerController;
 extern std::uintptr_t dwLocalPlayerPawn;
 extern std::uintptr_t dwViewMatrix;
 extern std::uintptr_t dwViewAngles;
+extern std::uintptr_t dwCSGOInput;
 extern std::uintptr_t m_iHealth;
 extern std::uintptr_t m_iTeamNum;
 // Optional schema offsets used by the overlay/ESP (zero when unavailable).
@@ -23,6 +24,9 @@ extern std::uintptr_t m_bDormant;
 extern std::uintptr_t m_lifeState;
 extern std::uintptr_t m_vecAbsVelocity;
 extern std::uintptr_t m_iPing;
+extern std::uintptr_t m_pCollision;
+extern std::uintptr_t m_vecMins;
+extern std::uintptr_t m_vecMaxs;
 
 // Full set of offsets required by the cheat at the current moment.
 struct Snapshot {
@@ -32,6 +36,7 @@ struct Snapshot {
     std::uintptr_t dwLocalPlayerPawn = 0;
     std::uintptr_t dwViewMatrix = 0;
     std::uintptr_t dwViewAngles = 0;
+    std::uintptr_t dwCSGOInput = 0;
     std::uintptr_t m_iHealth = 0;
     std::uintptr_t m_iTeamNum = 0;
     std::uintptr_t m_hPlayerPawn = 0;
@@ -41,6 +46,9 @@ struct Snapshot {
     std::uintptr_t m_lifeState = 0;
     std::uintptr_t m_vecAbsVelocity = 0;
     std::uintptr_t m_iPing = 0;
+    std::uintptr_t m_pCollision = 0;
+    std::uintptr_t m_vecMins = 0;
+    std::uintptr_t m_vecMaxs = 0;
     std::string dump_time; // timestamp from cs2-dumper's output header
 };
 

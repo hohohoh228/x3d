@@ -223,14 +223,42 @@ std::uintptr_t detect_stride_loose(const memory::Memory& mem, std::uintptr_t lis
     return 0;
 }
 
-// Osiris-style BoundingBox: project the 8 corners of the player OBB
-// (mins/maxs around the pawn origin) and derive the on-screen rectangle from
-// the projected hull. Corners are stored for 3D / 3D-corners box styles.
-bool project_player_obb(const float matrix[16], const Vec3& origin, int screen_w, int screen_h,
-                        float& min_x, float& min_y, float& max_x, float& max_y,
+// Reads C_BaseEntity::m_pCollision -> CCollisionProperty::m_vecMins/m_vecMaxs
+// (client_dll.hpp 2026-11-24: m_pCollision 0x340, m_vecMins 0x40, m_vecMaxs 0x4C).
+bool read_collision_bounds(const memory::Memory& mem, std::uintptr_t pawn, Vec3& mins,
+                           Vec3& maxs) {
+    const std::uintptr_t collision_off =
+        offsets::m_pCollision != 0 ? offsets::m_pCollision : 0x340;
+    const std::uintptr_t mins_off = offsets::m_vecMins != 0 ? offsets::m_vecMins : 0x40;
+    const std::uintptr_t maxs_off = offsets::m_vecMaxs != 0 ? offsets::m_vecMaxs : 0x4C;
+    std::uintptr_t collision = 0;
+    if (!mem.read(pawn + collision_off, collision) || !valid_pointer(collision)) return false;
+    float lo[3] = {};
+    float hi[3] = {};
+    if (!mem.read_raw(collision + mins_off, lo, sizeof(lo)) ||
+        !mem.read_raw(collision + maxs_off, hi, sizeof(hi))) {
+        return false;
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (!std::isfinite(lo[i]) || !std::isfinite(hi[i])) return false;
+        if (std::fabs(lo[i]) > 256.0f || std::fabs(hi[i]) > 256.0f) return false;
+        if (hi[i] <= lo[i]) return false;
+    }
+    mins = Vec3{lo[0], lo[1], lo[2]};
+    maxs = Vec3{hi[0], hi[1], hi[2]};
+    return true;
+}
+
+// Osiris-style BoundingBox: project the 8 corners of the collision OBB
+// (m_vecMins/m_vecMaxs + origin, like C_BaseEntity::GetBoundingBox) and derive
+// the on-screen rectangle from the projected hull. Corners are stored for the
+// 3D / 3D-corners box styles.
+bool project_player_obb(const float matrix[16], const Vec3& origin, const Vec3& local_mins,
+                        const Vec3& local_maxs, int screen_w, int screen_h, float& min_x,
+                        float& min_y, float& max_x, float& max_y,
                         std::array<render::BonePoint, 8>& corners) {
-    const Vec3 mins{origin.x - 36.0f, origin.y - 36.0f, origin.z};
-    const Vec3 maxs{origin.x + 36.0f, origin.y + 36.0f, origin.z + 72.0f};
+    const Vec3 mins{origin.x + local_mins.x, origin.y + local_mins.y, origin.z + local_mins.z};
+    const Vec3 maxs{origin.x + local_maxs.x, origin.y + local_maxs.y, origin.z + local_maxs.z};
     min_x = min_y = 1.0e9f;
     max_x = max_y = -1.0e9f;
     for (int i = 0; i < 8; ++i) {
@@ -340,8 +368,12 @@ void collect_esp(const memory::Memory& mem, const EspInput& in,
 
         std::array<render::BonePoint, 8> corners{};
         float min_x = 0.0f, min_y = 0.0f, max_x = 0.0f, max_y = 0.0f;
-        const bool corners_ok = project_player_obb(view_matrix, origin, in.screen_w, in.screen_h,
-                                                   min_x, min_y, max_x, max_y, corners);
+        Vec3 local_mins{-36.0f, -36.0f, 0.0f};
+        Vec3 local_maxs{36.0f, 36.0f, 72.0f};
+        read_collision_bounds(mem, pawn, local_mins, local_maxs);
+        const bool corners_ok = project_player_obb(view_matrix, origin, local_mins, local_maxs,
+                                                   in.screen_w, in.screen_h, min_x, min_y, max_x,
+                                                   max_y, corners);
 
         float top = 0.0f, bottom = 0.0f, height = 0.0f, width = 0.0f, center_x = 0.0f;
         if (corners_ok) {
@@ -524,8 +556,12 @@ void collect_esp(const memory::Memory& mem, const EspInput& in,
                 {
                     float bmin_x = 0, bmin_y = 0, bmax_x = 0, bmax_y = 0;
                     std::array<render::BonePoint, 8> corners{};
-                    if (project_player_obb(view_matrix, origin, in.screen_w, in.screen_h,
-                                           bmin_x, bmin_y, bmax_x, bmax_y, corners)) {
+                    Vec3 local_mins{-36.0f, -36.0f, 0.0f};
+                    Vec3 local_maxs{36.0f, 36.0f, 72.0f};
+                    read_collision_bounds(mem, pawn, local_mins, local_maxs);
+                    if (project_player_obb(view_matrix, origin, local_mins, local_maxs,
+                                           in.screen_w, in.screen_h, bmin_x, bmin_y, bmax_x,
+                                           bmax_y, corners)) {
                         box.corners = corners;
                         box.corners_valid = true;
                     }

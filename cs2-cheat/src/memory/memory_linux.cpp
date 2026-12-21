@@ -5,15 +5,19 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <sys/mman.h>
 #include <sys/uio.h>
 #include <unistd.h>
 
 #include <cctype>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <unordered_map>
+#include <mutex>
 
 namespace memory {
 
@@ -183,6 +187,119 @@ bool Memory::write_raw(std::uintptr_t address, const void* buffer, std::size_t s
 
     const ssize_t direct = ::pwrite(fd_, buffer, size, static_cast<off_t>(address));
     return direct == static_cast<ssize_t>(size);
+}
+
+bool Memory::module_bounds(const std::string& module_name, std::uintptr_t& base,
+                           std::size_t& size) const {
+    base = 0;
+    size = 0;
+    if (!is_attached() || module_name.empty()) return false;
+    const std::string maps_path = "/proc/" + std::to_string(pid_) + "/maps";
+    std::ifstream maps(maps_path);
+    if (!maps) return false;
+    const std::string target = stem(basename_of(module_name));
+    std::uintptr_t lo = 0;
+    std::uintptr_t hi = 0;
+    std::string line;
+    while (std::getline(maps, line)) {
+        std::istringstream stream(line);
+        std::string range, perms, offset, dev;
+        unsigned long inode = 0;
+        if (!(stream >> range >> perms >> offset >> dev >> inode)) continue;
+        std::string path;
+        std::getline(stream, path);
+        path = trim(path);
+        if (path.empty() || path[0] == '[') continue;
+        if (stem(basename_of(path)) != target) continue;
+        const std::size_t dash = range.find('-');
+        if (dash == std::string::npos) continue;
+        const std::uintptr_t a =
+            static_cast<std::uintptr_t>(std::strtoull(range.substr(0, dash).c_str(), nullptr, 16));
+        const std::uintptr_t b =
+            static_cast<std::uintptr_t>(std::strtoull(range.substr(dash + 1).c_str(), nullptr, 16));
+        if (lo == 0 || a < lo) lo = a;
+        if (b > hi) hi = b;
+    }
+    if (lo == 0 || hi <= lo) return false;
+    base = lo;
+    size = static_cast<std::size_t>(hi - lo);
+    return true;
+}
+
+bool Memory::is_self() const {
+    return is_attached() && pid_ == static_cast<std::uint32_t>(::getpid());
+}
+
+namespace {
+std::mutex g_alloc_mutex;
+std::unordered_map<std::uintptr_t, std::size_t> g_allocations;
+std::mutex g_stub_mutex;
+std::uintptr_t g_last_stub = 0;
+std::size_t g_last_stub_size = 0;
+} // namespace
+
+std::uintptr_t Memory::allocate(std::size_t size, bool executable) const {
+    if (!is_self() || size == 0) return 0;
+    void* ptr = ::mmap(nullptr, size, PROT_READ | PROT_WRITE | (executable ? PROT_EXEC : 0),
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (ptr == MAP_FAILED) return 0;
+    const std::uintptr_t addr = reinterpret_cast<std::uintptr_t>(ptr);
+    {
+        std::lock_guard<std::mutex> lock(g_alloc_mutex);
+        g_allocations[addr] = size;
+    }
+    return addr;
+}
+
+void Memory::free_memory(std::uintptr_t address) const {
+    if (!is_self() || address == 0) return;
+    std::size_t size = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_alloc_mutex);
+        const auto it = g_allocations.find(address);
+        if (it == g_allocations.end()) return;
+        size = it->second;
+        g_allocations.erase(it);
+    }
+    ::munmap(reinterpret_cast<void*>(address), size);
+}
+
+bool Memory::write_protected(std::uintptr_t address, const void* buffer, std::size_t size) const {
+    if (!is_attached() || !buffer || size == 0) return false;
+    if (!is_self()) {
+        // External process: try direct write; kernel refuses read-only pages.
+        return write_raw(address, buffer, size);
+    }
+    const long page = ::sysconf(_SC_PAGESIZE);
+    if (page <= 0) return false;
+    const std::uintptr_t start = address & ~(static_cast<std::uintptr_t>(page) - 1);
+    const std::uintptr_t end = (address + size + static_cast<std::uintptr_t>(page) - 1) &
+                               ~(static_cast<std::uintptr_t>(page) - 1);
+    if (::mprotect(reinterpret_cast<void*>(start), end - start,
+                   PROT_READ | PROT_WRITE | PROT_EXEC) != 0) {
+        return false;
+    }
+    std::memcpy(reinterpret_cast<void*>(address), buffer, size);
+    ::mprotect(reinterpret_cast<void*>(start), end - start, PROT_READ | PROT_EXEC);
+    return true;
+}
+
+bool Memory::call_function(std::uintptr_t address, std::uintptr_t arg) const {
+    if (!is_self() || address == 0) return false;
+    using Fn = void (*)(std::uintptr_t);
+    reinterpret_cast<Fn>(address)(arg);
+    return true;
+}
+
+bool Memory::call_stub(const void* code, std::size_t size) const {
+    if (!is_self() || !code || size == 0) return false;
+    void* mem = ::mmap(nullptr, size, PROT_READ | PROT_WRITE | PROT_EXEC,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (mem == MAP_FAILED) return false;
+    std::memcpy(mem, code, size);
+    reinterpret_cast<void (*)()>(mem)();
+    ::munmap(mem, size);
+    return true;
 }
 
 std::uintptr_t Memory::module_base(const std::string& module_name) const {

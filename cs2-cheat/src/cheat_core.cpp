@@ -528,6 +528,7 @@ int run(const Options& options) {
     std::string saved_config = serialize_config();
     std::string pending_config = saved_config;
     auto pending_since = std::chrono::steady_clock::now();
+    bool skin_changer_active = false;
     // Game FPS estimator: delta of CGlobalVarsBase::m_nFrameCount (+0x04).
     std::uintptr_t fps_globals = 0;
     std::uint32_t fps_last_count = 0;
@@ -537,6 +538,10 @@ int run(const Options& options) {
     const auto start_time = std::chrono::steady_clock::now();
     while (!stop_requested() && !cfg::panic.load()) {
         if (!mem.is_alive()) break;
+        if (skin_changer_active && !cfg::skin_changer.load()) {
+            features::reset_skin_changer(mem);
+            skin_changer_active = false;
+        }
 
         if (client == 0) {
             client = mem.module_base("client.dll");
@@ -634,6 +639,7 @@ int run(const Options& options) {
                                                 velocity[2] * velocity[2]);
                     }
                 }
+                if (cfg::skin_changer.load()) skin_changer_active = true;
                 features::run_skin_changer(mem, client, pawn);
                 if (!announced) {
                     announced = true;
@@ -718,6 +724,7 @@ int run(const Options& options) {
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
     }
     if (pending_config != saved_config) save_overlay_config();
+    if (skin_changer_active) features::reset_skin_changer(mem);
 
     if (cfg::panic.load()) {
         log_line(options.console, " !! ", "panic: cheat stopped and removed from cs2");

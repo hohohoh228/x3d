@@ -2690,6 +2690,9 @@ void toggle_card_checked(LinuxOverlay& o, int filtered_index) {
     card.toggle->store(next);
     cfg::push_event(std::string(card.title ? card.title : "module") +
                     (next ? " enabled" : " disabled"));
+    // Rebuild the layout immediately so the [OFF]/[ON] label and row accent
+    // reflect the new state on this frame instead of one event later.
+    recompute_layout(o);
 }
 
 void handle_event(LinuxOverlay& o, const XEvent& event) {
@@ -2942,6 +2945,7 @@ void handle_event(LinuxOverlay& o, const XEvent& event) {
                                             (item.value != nullptr
                                                  ? (item.value->load() ? "ON" : "OFF")
                                                  : cfg::item_option_text(item)));
+                            recompute_layout(o);
                         }
                         break;
                     }

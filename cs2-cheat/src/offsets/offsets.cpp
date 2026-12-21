@@ -8,6 +8,7 @@ std::uintptr_t dwLocalPlayerController = 0;
 std::uintptr_t dwLocalPlayerPawn = 0;
 std::uintptr_t dwViewMatrix = 0;
 std::uintptr_t dwViewAngles = 0;
+std::uintptr_t dwCSGOInput = 0;
 std::uintptr_t m_iHealth = 0;
 std::uintptr_t m_iTeamNum = 0;
 std::uintptr_t m_hPlayerPawn = 0;
@@ -17,6 +18,9 @@ std::uintptr_t m_bDormant = 0;
 std::uintptr_t m_lifeState = 0;
 std::uintptr_t m_vecAbsVelocity = 0;
 std::uintptr_t m_iPing = 0;
+std::uintptr_t m_pCollision = 0;
+std::uintptr_t m_vecMins = 0;
+std::uintptr_t m_vecMaxs = 0;
 
 Snapshot capture() {
     Snapshot snapshot;
@@ -26,6 +30,7 @@ Snapshot capture() {
     snapshot.dwLocalPlayerPawn = dwLocalPlayerPawn;
     snapshot.dwViewMatrix = dwViewMatrix;
     snapshot.dwViewAngles = dwViewAngles;
+    snapshot.dwCSGOInput = dwCSGOInput;
     snapshot.m_iHealth = m_iHealth;
     snapshot.m_iTeamNum = m_iTeamNum;
     snapshot.m_hPlayerPawn = m_hPlayerPawn;
@@ -35,6 +40,9 @@ Snapshot capture() {
     snapshot.m_lifeState = m_lifeState;
     snapshot.m_vecAbsVelocity = m_vecAbsVelocity;
     snapshot.m_iPing = m_iPing;
+    snapshot.m_pCollision = m_pCollision;
+    snapshot.m_vecMins = m_vecMins;
+    snapshot.m_vecMaxs = m_vecMaxs;
     return snapshot;
 }
 
@@ -45,6 +53,7 @@ void apply(const Snapshot& snapshot) {
     dwLocalPlayerPawn = snapshot.dwLocalPlayerPawn;
     dwViewMatrix = snapshot.dwViewMatrix;
     dwViewAngles = snapshot.dwViewAngles;
+    dwCSGOInput = snapshot.dwCSGOInput;
     m_iHealth = snapshot.m_iHealth;
     m_iTeamNum = snapshot.m_iTeamNum;
     m_hPlayerPawn = snapshot.m_hPlayerPawn;
@@ -54,6 +63,9 @@ void apply(const Snapshot& snapshot) {
     m_lifeState = snapshot.m_lifeState;
     m_vecAbsVelocity = snapshot.m_vecAbsVelocity;
     m_iPing = snapshot.m_iPing;
+    m_pCollision = snapshot.m_pCollision;
+    m_vecMins = snapshot.m_vecMins;
+    m_vecMaxs = snapshot.m_vecMaxs;
 }
 
 namespace {
@@ -96,6 +108,9 @@ bool validate_snapshot(const Snapshot& snapshot, std::string* error) {
         {snapshot.m_lifeState, "m_lifeState"},
         {snapshot.m_vecAbsVelocity, "m_vecAbsVelocity"},
         {snapshot.m_iPing, "m_iPing"},
+        {snapshot.m_pCollision, "m_pCollision"},
+        {snapshot.m_vecMins, "m_vecMins"},
+        {snapshot.m_vecMaxs, "m_vecMaxs"},
     };
     for (const OptionalCheck& field : optional) {
         if (field.value != 0 && !check_schema(field.value, field.name, error)) return false;
@@ -104,6 +119,9 @@ bool validate_snapshot(const Snapshot& snapshot, std::string* error) {
         return false;
     }
     if (snapshot.dwViewAngles != 0 && !check_rva(snapshot.dwViewAngles, "dwViewAngles", error)) {
+        return false;
+    }
+    if (snapshot.dwCSGOInput != 0 && !check_rva(snapshot.dwCSGOInput, "dwCSGOInput", error)) {
         return false;
     }
     return true;
