@@ -2009,6 +2009,12 @@ void update_menu_input_grab(LinuxOverlay& o, double now) {
         if (rc == GrabSuccess) o.keyboard_grabbed = true;
     }
     if (!o.pointer_grabbed || !o.keyboard_grabbed) o.grab_retry_at = now + 0.15;
+    static bool logged_grab = false;
+    if (!logged_grab && o.pointer_grabbed && o.keyboard_grabbed) {
+        logged_grab = true;
+        std::fprintf(stderr, "[overlay] pointer+keyboard grabbed for open menu\n");
+        std::fflush(stderr);
+    }
     XFlush(o.dpy);
 }
 
@@ -2352,12 +2358,17 @@ bool create_overlay(LinuxOverlay& o) {
     o.key_ctrl_l = XKeysymToKeycode(o.dpy, XK_Control_L);
     o.key_ctrl_r = XKeysymToKeycode(o.dpy, XK_Control_R);
 
-    o.menu_open = true;
+    // Start with the menu closed: no grabs and an empty input shape, so the
+    // overlay cannot interfere with the game before INSERT is pressed.
+    o.menu_open = false;
     update_input_shape(o);
     XMapRaised(o.dpy, o.win);
     XFlush(o.dpy);
     g_screen_w.store(o.width);
     g_screen_h.store(o.height);
+    std::fprintf(stderr, "[overlay] external top-level window mapped (%dx%d), menu closed\n",
+                 o.width, o.height);
+    std::fflush(stderr);
 
     // Top-level override-redirect overlay (no XReparentWindow into CS2).
     return true;

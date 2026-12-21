@@ -1,6 +1,6 @@
 {
-  "version": "v0.9.9",
-  "cheat_version": "v0.9.9",
+  "version": "v0.9.10",
+  "cheat_version": "v0.9.10",
   "windows_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.exe",
   "windows_dll_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.dll",
   "linux_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat",
@@ -9,5 +9,5 @@
   "linux_app_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d-linux",
   "windows_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.ico",
   "linux_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.png",
-  "notes": "v0.9.9: Linux overlay no longer reparents into CS2 window (XReparentWindow removed) because Reparent/Configure events crashed CS2 under Proton/Wine. External helper draws in a top-level override-redirect ARGB window covering the screen; ShapeInput is empty (click-through) while menu closed and fullscreen while open. In-process injection remains disabled. Requires kernel.yama.ptrace_scope=0 or CAP_SYS_PTRACE."
+  "notes": "v0.9.10: diagnostic release for Linux crash investigation. Overlay now starts with menu CLOSED (no XGrabPointer/Keyboard, empty ShapeInput click-through) until INSERT. Detailed cheat.log lines: overlay top-level mapped, overlay init ok, config flags, input grabbed when menu opens. No in-process injection, no XReparentWindow."
 }

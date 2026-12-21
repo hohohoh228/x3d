@@ -506,9 +506,12 @@ int run(const Options& options) {
     initial.status = "syncing offsets";
     render::render_frame(initial);
     const bool overlay_ok = render::initialize_overlay();
-    if (!overlay_ok) {
-        log_line(options.console, " .. ", "overlay unavailable (no X11 display or window)");
-    }
+    log_line(options.console, " .. ",
+             std::string("overlay init: ") + (overlay_ok ? "ok (external helper mode)" : "unavailable"));
+    log_line(options.console, " .. ",
+             std::string("config flags: skin_changer=") + (cfg::skin_changer.load() ? "1" : "0") +
+                 " aim_enabled=" + (cfg::aim_enabled.load() ? "1" : "0") +
+                 " esp_enabled=" + (cfg::esp_enabled.load() ? "1" : "0"));
 
     // Attach first so the injector gets fast feedback; offsets can take a
     // moment to refresh over the network.
