@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "config.h"
+#include "features/aimbot.h"
 #include "features/esp.h"
 #include "memory/memory.h"
 #include "offsets/codec.h"
@@ -167,6 +168,9 @@ std::vector<BoolField> bool_fields() {
         {"visible_check", &cfg::visible_check},
         {"view_direction_enabled", &cfg::view_direction_enabled},
         {"fov_circle_enabled", &cfg::fov_circle_enabled},
+        {"aim_enabled", &cfg::aim_enabled},
+        {"aim_team_check", &cfg::aim_team_check},
+        {"aim_visible_only", &cfg::aim_visible_only},
         {"key_panel", &cfg::key_panel},
         {"speedometer", &cfg::speedometer},
         {"watermark", &cfg::watermark},
@@ -194,6 +198,38 @@ std::vector<BoolField> bool_fields() {
         {"collapsed_6", &cfg::section_collapsed[6]},
         {"collapsed_7", &cfg::section_collapsed[7]},
         {"collapsed_8", &cfg::section_collapsed[8]},
+        {"card_open_0", &cfg::ui_card_open[0]},
+        {"card_open_1", &cfg::ui_card_open[1]},
+        {"card_open_2", &cfg::ui_card_open[2]},
+        {"card_open_3", &cfg::ui_card_open[3]},
+        {"card_open_4", &cfg::ui_card_open[4]},
+        {"card_open_5", &cfg::ui_card_open[5]},
+        {"card_open_6", &cfg::ui_card_open[6]},
+        {"card_open_7", &cfg::ui_card_open[7]},
+        {"card_open_8", &cfg::ui_card_open[8]},
+        {"card_open_9", &cfg::ui_card_open[9]},
+        {"card_open_10", &cfg::ui_card_open[10]},
+        {"card_open_11", &cfg::ui_card_open[11]},
+        {"card_open_12", &cfg::ui_card_open[12]},
+        {"card_open_13", &cfg::ui_card_open[13]},
+        {"card_open_14", &cfg::ui_card_open[14]},
+        {"card_open_15", &cfg::ui_card_open[15]},
+        {"card_open_16", &cfg::ui_card_open[16]},
+        {"card_open_17", &cfg::ui_card_open[17]},
+        {"card_open_18", &cfg::ui_card_open[18]},
+        {"card_open_19", &cfg::ui_card_open[19]},
+        {"card_open_20", &cfg::ui_card_open[20]},
+        {"card_open_21", &cfg::ui_card_open[21]},
+        {"card_open_22", &cfg::ui_card_open[22]},
+        {"card_open_23", &cfg::ui_card_open[23]},
+        {"card_open_24", &cfg::ui_card_open[24]},
+        {"card_open_25", &cfg::ui_card_open[25]},
+        {"card_open_26", &cfg::ui_card_open[26]},
+        {"card_open_27", &cfg::ui_card_open[27]},
+        {"card_open_28", &cfg::ui_card_open[28]},
+        {"card_open_29", &cfg::ui_card_open[29]},
+        {"card_open_30", &cfg::ui_card_open[30]},
+        {"card_open_31", &cfg::ui_card_open[31]},
         {"group_open_0", &cfg::group_open[0]},
         {"group_open_1", &cfg::group_open[1]},
         {"group_open_2", &cfg::group_open[2]},
@@ -244,6 +280,9 @@ std::vector<IntField> int_fields() {
         {"anim_speed", &cfg::anim_speed, 50, 200},
         {"watermark_color_index", &cfg::watermark_color_index, 0, 4},
         {"fov_radius", &cfg::fov_radius, 40, 400},
+        {"aim_key_index", &cfg::aim_key_index, 0, 2},
+        {"aim_smooth", &cfg::aim_smooth, 1, 20},
+        {"aim_bone_index", &cfg::aim_bone_index, 0, 2},
         {"box_style_index", &cfg::box_style_index, 0, 3},
         {"box_thickness_px", &cfg::box_thickness_px, 1, 5},
         {"box_radius_px", &cfg::box_radius_px, 0, 12},
@@ -607,6 +646,16 @@ int run(const Options& options) {
                     input.screen_w = screen_w;
                     input.screen_h = screen_h;
                     features::collect_esp(mem, input, frame.boxes, frame.arrows);
+                    if (cfg::aim_enabled.load() && local_health > 0 &&
+                        features::aim_hold_key_down(cfg::aim_key_index.load())) {
+                        features::AimInput aim;
+                        aim.client_base = client;
+                        aim.local_pawn = pawn;
+                        aim.local_team = local_team;
+                        aim.screen_w = screen_w;
+                        aim.screen_h = screen_h;
+                        features::run_aimbot(mem, aim);
+                    }
                 }
             }
         }

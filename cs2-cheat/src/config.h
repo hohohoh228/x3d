@@ -94,6 +94,13 @@ inline std::atomic<bool> visible_check{false};
 inline std::atomic<bool> view_direction_enabled{false};
 inline std::atomic<bool> fov_circle_enabled{false};
 inline std::atomic<int> fov_radius{120};
+// Aimbot (held-key gated, writes view angles only while aim_enabled + key held).
+inline std::atomic<bool> aim_enabled{false};
+inline std::atomic<int> aim_key_index{0};     // 0 ALT, 1 SHIFT, 2 CTRL
+inline std::atomic<int> aim_smooth{4};        // 1 = snap, 20 = slow
+inline std::atomic<int> aim_bone_index{0};    // 0 HEAD, 1 NECK, 2 CHEST
+inline std::atomic<bool> aim_team_check{true};
+inline std::atomic<bool> aim_visible_only{true};
 inline std::atomic<bool> key_panel{false};
 inline std::atomic<bool> speedometer{false};
 inline std::atomic<bool> watermark{true};
@@ -234,7 +241,7 @@ struct PaletteColor {
 
 inline const PaletteColor* accent_palette() {
     static const PaletteColor colors[] = {
-        {"#FF1A1A", 255, 26, 26},
+        {"#FF2E3B", 255, 46, 59},
         {"#FF3B30", 255, 59, 48},
         {"#FF5A36", 255, 90, 54},
         {"#FF2D55", 255, 45, 85},
@@ -245,11 +252,11 @@ inline const PaletteColor* accent_palette() {
 
 inline const PaletteColor* watermark_palette() {
     static const PaletteColor colors[] = {
-        {"#FF1A1A", 255, 26, 26},
+        {"#FF2E3B", 255, 46, 59},
         {"#FF4D4D", 255, 77, 77},
         {"#FF6A3D", 255, 106, 61},
         {"#FF9A9A", 255, 154, 154},
-        {"#FFDADA", 255, 218, 218},
+        {"#FFD9DB", 255, 217, 219},
     };
     return colors;
 }
@@ -354,6 +361,8 @@ inline const char* const* distance_unit_options() { static const char* const o[]
 inline const char* const* snapline_origin_options() { static const char* const o[] = {"BOTTOM", "CENTER"}; return o; }
 inline const char* const* esp_color_options() { static const char* const o[] = {"RED", "PINK", "ORANGE", "WHITE", "CYAN", "YELLOW"}; return o; }
 inline const char* const* rgb_color_options() { static const char* const o[] = {"RED", "PINK", "ORANGE", "WHITE", "CYAN", "YELLOW"}; return o; }
+inline const char* const* aim_key_options() { static const char* const o[] = {"ALT", "SHIFT", "CTRL"}; return o; }
+inline const char* const* aim_bone_options() { static const char* const o[] = {"HEAD", "NECK", "CHEST"}; return o; }
 
 inline std::vector<MenuItem> menu_items() {
     std::vector<MenuItem> items;
@@ -520,6 +529,16 @@ inline std::vector<MenuItem> menu_items() {
     add_group(kTabCombat, "// COMBAT // CROSSHAIR", &esp_crosshair, {
         toggle_item(kTabCombat, "CROSSHAIR", &esp_crosshair),
     });
+    add_group(kTabCombat, "// COMBAT // AIMBOT", &aim_enabled, {
+        toggle_item(kTabCombat, "AIMBOT", &aim_enabled),
+        choice_item(kTabCombat, "AIM KEY", &aim_key_index, aim_key_options(), 3),
+        range_item(kTabCombat, "AIM FOV", &fov_radius, 40, 400, 10, " px"),
+        range_item(kTabCombat, "AIM SMOOTH", &aim_smooth, 1, 20, 1, ""),
+        choice_item(kTabCombat, "AIM BONE", &aim_bone_index, aim_bone_options(), 3),
+        toggle_item(kTabCombat, "AIM TEAM CHECK", &aim_team_check),
+        toggle_item(kTabCombat, "AIM VISIBLE ONLY", &aim_visible_only),
+        toggle_item(kTabCombat, "SHOW FOV CIRCLE", &fov_circle_enabled),
+    });
 
     // -----------------------------------------------------------------------
     // RAGE
@@ -632,6 +651,241 @@ inline int menu_group_count() {
 inline bool show_watermark_now(bool menu_open) {
     return watermark.load() && (!watermark_only_menu.load() || menu_open);
 }
+// ---------------------------------------------------------------------------
+// New card-based "Cheat Console" UI (v0.9.0)
+// 6 tabs, 2-column module cards, inline options, search, profiles.
+// ---------------------------------------------------------------------------
+inline constexpr int kUiTabCount = 6;
+inline constexpr int kMaxUiCards = 32;
+inline std::atomic<bool> ui_card_open[kMaxUiCards] = {};
+
+inline const MenuTabInfo* ui_tabs() {
+    static const MenuTabInfo tabs[kUiTabCount] = {
+        {"VISION", "01"},
+        {"MOVEMENT", "02"},
+        {"COMBAT", "03"},
+        {"HUD", "04"},
+        {"LOADOUT", "05"},
+        {"CUSTOM", "06"},
+    };
+    return tabs;
+}
+
+struct UiCard {
+    int tab = 0;
+    const char* id = "";
+    const char* title = "";
+    const char* desc = "";
+    std::atomic<bool>* toggle = nullptr;
+    int cost = 1;
+    const char* overhead = "0.1ms";
+    const char* locked_reason = nullptr;
+    std::vector<MenuItem> options;
+};
+
+inline std::vector<UiCard> ui_cards() {
+    std::vector<UiCard> out;
+    auto add = [&out](int tab, const char* id, const char* title, const char* desc,
+                      std::atomic<bool>* toggle, int cost, const char* overhead,
+                      const char* locked_reason, std::initializer_list<MenuItem> options) {
+        UiCard c;
+        c.tab = tab;
+        c.id = id;
+        c.title = title;
+        c.desc = desc;
+        c.toggle = toggle;
+        c.cost = cost;
+        c.overhead = overhead;
+        c.locked_reason = locked_reason;
+        c.options.assign(options.begin(), options.end());
+        out.push_back(std::move(c));
+    };
+
+    // [01] VISION
+    add(0, "box_esp", "BOX_ESP", "Draw a tight hitbox box around enemy players.",
+        &esp_boxes, 2, "0.4ms", nullptr, {
+            toggle_item(0, "ESP MASTER", &esp_enabled),
+            toggle_item(0, "BOXES", &esp_boxes),
+            choice_item(0, "BOX STYLE", &box_style_index, box_style_options(), 4),
+            range_item(0, "BOX THICKNESS", &box_thickness_px, 1, 5, 1, " px"),
+            range_item(0, "BOX RADIUS", &box_radius_px, 0, 12, 1, " px"),
+            range_item(0, "BOX FILL", &box_fill_pct, 0, 50, 2, "%"),
+            choice_item(0, "BOX COLOR", &box_color_index, esp_color_options(), 6),
+            range_item(0, "BOX OPACITY", &box_opacity_pct, 10, 100, 10, "%"),
+            toggle_item(0, "OUTLINE", &box_outline),
+            toggle_item(0, "CORNER ACCENTS", &esp_accents),
+            toggle_item(0, "HEAD MARKER", &esp_head_marker),
+            toggle_item(0, "THICK FRAMES", &esp_thick),
+        });
+    add(0, "glow_trace", "GLOW_TRACE", "Tint enemy silhouettes with a soft neon rim glow.",
+        &glow_enabled, 1, "0.2ms", nullptr, {
+            toggle_item(0, "GLOW", &glow_enabled),
+            range_item(0, "GLOW INTENSITY", &glow_intensity_pct, 0, 100, 10, "%"),
+            range_item(0, "GLOW LAYERS", &glow_layers_count, 4, 16, 2, ""),
+            range_item(0, "GLOW SPREAD", &glow_spread_px, 0, 12, 1, " px"),
+            range_item(0, "GLOW PULSE", &glow_pulse_pct, 0, 100, 10, "%"),
+            toggle_item(0, "GLOW GRADIENT", &glow_gradient),
+            toggle_item(0, "SCANLINES", &esp_scanlines),
+        });
+    add(0, "skeleton_reveal", "SKELETON", "Render enemy bone rigs through walls in real time.",
+        &skeleton_enabled, 1, "0.3ms", nullptr, {
+            toggle_item(0, "SKELETON JOINTS", &skeleton_joints),
+            range_item(0, "SKELETON WIDTH", &skeleton_thickness_px, 1, 5, 1, " px"),
+            choice_item(0, "SKELETON COLOR", &skeleton_color_index, esp_color_options(), 6),
+            range_item(0, "SKELETON OPACITY", &skeleton_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "health_bar", "HEALTH_BAR", "Draw a horizontal health bar under each enemy box.",
+        &esp_health, 1, "0.1ms", nullptr, {
+            choice_item(0, "HEALTH POSITION", &health_position_index, bar_pos_options(), 4),
+            range_item(0, "HEALTH WIDTH", &health_width_px, 2, 12, 1, " px"),
+            toggle_item(0, "HEALTH NUMBER", &health_show_number),
+            choice_item(0, "HEALTH COLOR", &health_color_mode_index, onoff_color_options(), 2),
+            toggle_item(0, "HEALTH GRADIENT", &health_gradient),
+            choice_item(0, "STATIC HP COLOR", &health_color_index, esp_color_options(), 6),
+            range_item(0, "HEALTH OPACITY", &health_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "names", "NAMES", "Show player names centred above each box.",
+        &names_enabled, 1, "0.1ms", nullptr, {
+            range_item(0, "NAME SIZE", &name_font_px, 9, 22, 1, " px"),
+            choice_item(0, "NAME COLOR", &name_color_index, esp_color_options(), 6),
+            range_item(0, "NAME OPACITY", &name_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "weapons", "WEAPONS", "Print the active weapon name under each player.",
+        &weapons_enabled, 1, "0.1ms", nullptr, {
+            choice_item(0, "WEAPON COLOR", &weapon_color_index, esp_color_options(), 6),
+            range_item(0, "WEAPON OPACITY", &weapon_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "distance", "DISTANCE", "Show distance to each player below the box.",
+        &esp_distance, 1, "0.1ms", nullptr, {
+            choice_item(0, "DISTANCE UNIT", &distance_format_index, distance_unit_options(), 2),
+            choice_item(0, "DISTANCE COLOR", &distance_color_index, esp_color_options(), 6),
+            range_item(0, "DISTANCE OPACITY", &distance_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "armor_bar", "ARMOR_BAR", "Draw an armor bar beside the health bar.",
+        &armor_enabled, 1, "0.1ms", nullptr, {
+            range_item(0, "ARMOR WIDTH", &armor_width_px, 2, 12, 1, " px"),
+            toggle_item(0, "ARMOR NUMBER", &armor_show_number),
+            range_item(0, "ARMOR OPACITY", &armor_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "head_circle", "HEAD_CIRCLE", "Mark the enemy head with a neon circle.",
+        &head_circle_enabled, 1, "0.1ms", nullptr, {
+            range_item(0, "HEAD RADIUS", &head_radius_px, 4, 20, 1, " px"),
+            range_item(0, "HEAD THICKNESS", &head_thickness_px, 1, 5, 1, " px"),
+            choice_item(0, "HEAD COLOR", &head_color_index, esp_color_options(), 6),
+            range_item(0, "HEAD OPACITY", &head_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "snaplines", "SNAPLINES", "Draw lines from the screen edge to enemy boxes.",
+        &esp_snaplines, 1, "0.1ms", nullptr, {
+            choice_item(0, "SNAPLINE FROM", &snapline_origin_index, snapline_origin_options(), 2),
+            choice_item(0, "SNAPLINE COLOR", &snapline_color_index, esp_color_options(), 6),
+            range_item(0, "SNAPLINE OPACITY", &snapline_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "arrows", "ARROWS", "Point toward enemies outside your field of view.",
+        &arrows_enabled, 1, "0.2ms", nullptr, {
+            toggle_item(0, "ARROW DISTANCE", &arrows_show_distance),
+            range_item(0, "ARROW SIZE", &arrows_size_px, 6, 30, 2, " px"),
+            choice_item(0, "ARROW COLOR", &arrow_color_index, esp_color_options(), 6),
+            range_item(0, "ARROW OPACITY", &arrows_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "view_direction", "VIEW_DIRECTION", "Show the direction each player is aiming.",
+        &view_direction_enabled, 1, "0.1ms", nullptr, {
+            range_item(0, "VIEW LENGTH", &view_length, 30, 250, 10, " u"),
+            choice_item(0, "VIEW COLOR", &view_color_index, esp_color_options(), 6),
+            range_item(0, "VIEW OPACITY", &view_opacity_pct, 10, 100, 10, "%"),
+        });
+    add(0, "filters", "FILTERS", "Control which players are rendered by ESP.",
+        &team_check, 2, "0.2ms", nullptr, {
+            toggle_item(0, "TEAM CHECK", &team_check),
+            toggle_item(0, "VISIBLE CHECK", &visible_check),
+            toggle_item(0, "DORMANT CHECK", &dormant_check),
+            toggle_item(0, "DEAD CHECK", &dead_check),
+            toggle_item(0, "TEAMMATES", &esp_teammates),
+            range_item(0, "MAX DISTANCE", &max_distance_m, 50, 1000, 50, " m"),
+            toggle_item(0, "STREAM PROOF", &stream_proof),
+            range_item(0, "FADE SPEED", &fade_ms, 50, 1000, 50, " ms"),
+            range_item(0, "ANIM SPEED", &anim_speed_pct, 50, 200, 25, "%"),
+        });
+
+    // [02] MOVEMENT
+    add(1, "key_panel", "KEY_PANEL", "Show WASD / SPACE / SHIFT / CTRL input on screen.",
+        &key_panel, 1, "0.1ms", nullptr, {});
+    add(1, "speedometer", "SPEEDOMETER", "Show local player movement speed in units per second.",
+        &speedometer, 1, "0.1ms", nullptr, {});
+
+    // [03] COMBAT
+    add(2, "crosshair", "CROSSHAIR", "Draw a compact neon crosshair in the screen centre.",
+        &esp_crosshair, 1, "0.1ms", nullptr, {});
+    add(2, "aimbot", "AIMBOT", "Hold the aim key to steer your view to the closest enemy in FOV.",
+        &aim_enabled, 2, "0.6ms", nullptr, {
+            toggle_item(0, "AIMBOT", &aim_enabled),
+            choice_item(0, "HOLD KEY", &aim_key_index, aim_key_options(), 3),
+            range_item(0, "AIM FOV", &fov_radius, 40, 400, 10, " px"),
+            range_item(0, "SMOOTHING", &aim_smooth, 1, 20, 1, ""),
+            choice_item(0, "TARGET BONE", &aim_bone_index, aim_bone_options(), 3),
+            toggle_item(0, "TEAM CHECK", &aim_team_check),
+            toggle_item(0, "VISIBLE ONLY", &aim_visible_only),
+            toggle_item(0, "SHOW FOV CIRCLE", &fov_circle_enabled),
+        });
+    add(2, "fov_circle", "FOV_CIRCLE", "Draw the aim-assist field of view circle.",
+        &fov_circle_enabled, 1, "0.2ms", nullptr, {
+            range_item(0, "FOV RADIUS", &fov_radius, 40, 400, 10, " px"),
+        });
+
+    // [04] HUD
+    add(3, "watermark", "WATERMARK", "Show real game FPS, ping and offsets timestamp.",
+        &watermark, 1, "0.1ms", nullptr, {
+            choice_item(0, "WM POSITION", &watermark_pos, watermark_pos_options(), 4),
+            range_item(0, "WM OPACITY", &wm_opacity, 0, 100, 10, "%"),
+            toggle_item(0, "WM PING", &watermark_ping),
+            toggle_item(0, "WM SPEED", &watermark_speed),
+            toggle_item(0, "WM TIME", &watermark_time),
+            toggle_item(0, "WM VERSION", &watermark_version),
+            toggle_item(0, "WM ONLY IN MENU", &watermark_only_menu),
+            text_item(0, "WATERMARK TEXT"),
+            choice_item(0, "WATERMARK COLOR", &watermark_color_index,
+                        watermark_color_options(), 5),
+        });
+    add(3, "active_features", "HUD_STRIP", "Show a compact strip of enabled modules.",
+        &show_active_features, 1, "0.1ms", nullptr, {});
+    add(3, "fps_counter", "FPS_COUNTER", "Show real CS2 FPS in the watermark status line.",
+        &show_fps, 1, "0.1ms", nullptr, {});
+    add(3, "menu_panel", "MENU_PANEL", "Scale and dim the cheat console panel.",
+        &menu_shadow, 1, "0.1ms", nullptr, {
+            slider_item(0, "MENU SCALE", &menu_scale_index, menu_scale_options(), 5),
+            range_item(0, "BG OPACITY", &bg_opacity, 5, 100, 5, "%"),
+            toggle_item(0, "PANEL SHADOW", &menu_shadow),
+        });
+
+    // [05] LOADOUT
+    add(4, "skin_changer", "SKIN_CHANGER", "Change local weapon skins without touching the server.",
+        &skin_changer, 2, "0.4ms", "not implemented in this build", {});
+
+    // [06] CUSTOM
+    add(5, "theme", "THEME", "Accent, glow, radius, typography and backdrop effects.",
+        &vignette, 1, "0.1ms", nullptr, {
+            choice_item(0, "ACCENT COLOR", &accent_index, accent_options(), 5),
+            range_item(0, "GLOW INTENSITY", &glow_intensity, 0, 100, 5, "%"),
+            toggle_item(0, "VIGNETTE", &vignette),
+            range_item(0, "BORDER THICKNESS", &border_thickness, 1, 4, 1, " px"),
+            range_item(0, "CORNER RADIUS", &corner_radius, 0, 20, 2, " px"),
+            range_item(0, "FONT SIZE", &font_size, 10, 22, 1, " px"),
+            range_item(0, "ANIMATION SPEED", &anim_speed, 50, 200, 25, "%"),
+            toggle_item(0, "BLUR BACKGROUND", &blur_background),
+        });
+    add(5, "crt_fx", "CRT_FX", "Scanlines, terminal cursor and screen texture.",
+        &menu_scanlines, 1, "0.1ms", nullptr, {
+            range_item(0, "SCANLINE LEVEL", &scanline_intensity, 0, 100, 10, "%"),
+            toggle_item(0, "TERMINAL CURSOR", &terminal_cursor),
+        });
+    add(5, "interface", "INTERFACE", "Keybind HUD and group collapse behaviour.",
+        &show_keybinds, 1, "0.1ms", nullptr, {
+            toggle_item(0, "SHOW KEYBINDS", &show_keybinds),
+            toggle_item(0, "SECTION COLLAPSE", &section_collapse),
+        });
+    return out;
+}
+
+
 
 inline int max_tab_rows() {
     int counts[kTabCount] = {};
@@ -804,7 +1058,7 @@ inline bool toggle_tab_row(int tab, int row) { return activate_tab_row(tab, row)
 
 inline int current_tab() {
     const int tab = active_tab.load();
-    return tab >= 0 && tab < kTabCount ? tab : 0;
+    return tab >= 0 && tab < kUiTabCount ? tab : 0;
 }
 
 // Menu / HUD scale as a multiplier (1.0 = 100%).
@@ -1016,6 +1270,12 @@ inline void reset_setting_defaults() {
     visible_check.store(false);
     view_direction_enabled.store(false);
     fov_circle_enabled.store(false);
+    aim_enabled.store(false);
+    aim_key_index.store(0);
+    aim_smooth.store(4);
+    aim_bone_index.store(0);
+    aim_team_check.store(true);
+    aim_visible_only.store(true);
     key_panel.store(false);
     speedometer.store(false);
     watermark.store(true);
@@ -1030,6 +1290,25 @@ inline void reset_setting_defaults() {
     watermark_color_index.store(0);
     show_keybinds.store(true);
     push_event("settings reset to defaults");
+}
+
+inline void apply_ui_profile(int index) {
+    if (index == 0) apply_preset(0);
+    else if (index == 1) apply_preset(1);
+    else if (index == 2) apply_preset(2);
+    else if (index == 3) reset_setting_defaults();
+    else {
+        reset_setting_defaults();
+        stream_proof.store(true);
+        watermark_only_menu.store(true);
+        esp_enabled.store(true);
+        esp_boxes.store(true);
+        esp_health.store(true);
+        names_enabled.store(true);
+        weapons_enabled.store(true);
+        arrows_enabled.store(true);
+        push_event("profile_05 applied: stream-safe");
+    }
 }
 
 } // namespace cfg

@@ -264,6 +264,8 @@ bool parse_offsets_hpp(const std::string& text, Snapshot& out, std::string* erro
         } else if (name == "dwViewMatrix") {
             out.dwViewMatrix = value;
             got_view_matrix = true;
+        } else if (name == "dwViewAngles") {
+            out.dwViewAngles = value;
         }
     }
 
@@ -365,6 +367,7 @@ std::string serialize(const Snapshot& snapshot) {
     add("dwLocalPlayerController", snapshot.dwLocalPlayerController);
     add("dwLocalPlayerPawn", snapshot.dwLocalPlayerPawn);
     add("dwViewMatrix", snapshot.dwViewMatrix);
+    add("dwViewAngles", snapshot.dwViewAngles);
     add("m_iHealth", snapshot.m_iHealth);
     add("m_iTeamNum", snapshot.m_iTeamNum);
     add("m_hPlayerPawn", snapshot.m_hPlayerPawn);
@@ -390,6 +393,7 @@ bool deserialize(const std::string& text, Snapshot& out, std::string* error) {
         {"dwLocalPlayerController", &out.dwLocalPlayerController, false, true},
         {"dwLocalPlayerPawn", &out.dwLocalPlayerPawn, false, true},
         {"dwViewMatrix", &out.dwViewMatrix, false, true},
+        {"dwViewAngles", &out.dwViewAngles, false, false},
         {"m_iHealth", &out.m_iHealth, false, true},
         {"m_iTeamNum", &out.m_iTeamNum, false, true},
         {"m_hPlayerPawn", &out.m_hPlayerPawn, false, false},

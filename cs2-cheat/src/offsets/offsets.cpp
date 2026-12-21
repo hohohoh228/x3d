@@ -7,6 +7,7 @@ std::uintptr_t dwGlobalVars = 0;
 std::uintptr_t dwLocalPlayerController = 0;
 std::uintptr_t dwLocalPlayerPawn = 0;
 std::uintptr_t dwViewMatrix = 0;
+std::uintptr_t dwViewAngles = 0;
 std::uintptr_t m_iHealth = 0;
 std::uintptr_t m_iTeamNum = 0;
 std::uintptr_t m_hPlayerPawn = 0;
@@ -24,6 +25,7 @@ Snapshot capture() {
     snapshot.dwLocalPlayerController = dwLocalPlayerController;
     snapshot.dwLocalPlayerPawn = dwLocalPlayerPawn;
     snapshot.dwViewMatrix = dwViewMatrix;
+    snapshot.dwViewAngles = dwViewAngles;
     snapshot.m_iHealth = m_iHealth;
     snapshot.m_iTeamNum = m_iTeamNum;
     snapshot.m_hPlayerPawn = m_hPlayerPawn;
@@ -42,6 +44,7 @@ void apply(const Snapshot& snapshot) {
     dwLocalPlayerController = snapshot.dwLocalPlayerController;
     dwLocalPlayerPawn = snapshot.dwLocalPlayerPawn;
     dwViewMatrix = snapshot.dwViewMatrix;
+    dwViewAngles = snapshot.dwViewAngles;
     m_iHealth = snapshot.m_iHealth;
     m_iTeamNum = snapshot.m_iTeamNum;
     m_hPlayerPawn = snapshot.m_hPlayerPawn;
@@ -98,6 +101,9 @@ bool validate_snapshot(const Snapshot& snapshot, std::string* error) {
         if (field.value != 0 && !check_schema(field.value, field.name, error)) return false;
     }
     if (snapshot.dwGlobalVars != 0 && !check_rva(snapshot.dwGlobalVars, "dwGlobalVars", error)) {
+        return false;
+    }
+    if (snapshot.dwViewAngles != 0 && !check_rva(snapshot.dwViewAngles, "dwViewAngles", error)) {
         return false;
     }
     return true;

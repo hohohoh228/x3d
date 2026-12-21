@@ -120,6 +120,7 @@ bool same_offsets(const offsets::Snapshot& a, const offsets::Snapshot& b) {
            a.dwLocalPlayerController == b.dwLocalPlayerController &&
            a.dwLocalPlayerPawn == b.dwLocalPlayerPawn &&
            a.dwViewMatrix == b.dwViewMatrix &&
+           a.dwViewAngles == b.dwViewAngles &&
            a.m_iHealth == b.m_iHealth &&
            a.m_iTeamNum == b.m_iTeamNum &&
            a.m_hPlayerPawn == b.m_hPlayerPawn &&

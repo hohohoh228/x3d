@@ -12,6 +12,7 @@ extern std::uintptr_t dwGlobalVars;
 extern std::uintptr_t dwLocalPlayerController;
 extern std::uintptr_t dwLocalPlayerPawn;
 extern std::uintptr_t dwViewMatrix;
+extern std::uintptr_t dwViewAngles;
 extern std::uintptr_t m_iHealth;
 extern std::uintptr_t m_iTeamNum;
 // Optional schema offsets used by the overlay/ESP (zero when unavailable).
@@ -30,6 +31,7 @@ struct Snapshot {
     std::uintptr_t dwLocalPlayerController = 0;
     std::uintptr_t dwLocalPlayerPawn = 0;
     std::uintptr_t dwViewMatrix = 0;
+    std::uintptr_t dwViewAngles = 0;
     std::uintptr_t m_iHealth = 0;
     std::uintptr_t m_iTeamNum = 0;
     std::uintptr_t m_hPlayerPawn = 0;
