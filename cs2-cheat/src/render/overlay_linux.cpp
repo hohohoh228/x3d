@@ -449,7 +449,8 @@ struct LinuxOverlay {
     MenuLayout layout;
     double menu_x = 0;
     double menu_y = 0;
-    bool menu_open = true;
+    bool menu_open = false;
+    bool window_mapped = false;
     std::string search_query;
     bool editing_search = false;
     int hover_search = 0;
@@ -2048,7 +2049,16 @@ void set_menu_open(LinuxOverlay& o, bool open) {
     o.menu_open = open;
     if (open) {
         center_menu(o);
-        XRaiseWindow(o.dpy, o.win);
+        if (!o.window_mapped) {
+            std::fprintf(stderr, "[overlay] INSERT: mapping X11 window and grabbing input\n");
+            std::fflush(stderr);
+            o.window_mapped = true;
+            update_input_shape(o);
+            XMapRaised(o.dpy, o.win);
+            XFlush(o.dpy);
+        } else {
+            XRaiseWindow(o.dpy, o.win);
+        }
         o.grab_retry_at = 0.0;
         update_menu_input_grab(o, seconds_now());
     } else {
@@ -2067,10 +2077,16 @@ void set_menu_open(LinuxOverlay& o, bool open) {
         o.slider_card = -1;
         o.slider_option = -1;
         o.hover_zone = 0;
+        if (o.window_mapped) {
+            o.window_mapped = false;
+            XUnmapWindow(o.dpy, o.win);
+            XFlush(o.dpy);
+        }
+        std::fprintf(stderr, "[overlay] menu closed: window unmapped, input released\n");
+        std::fflush(stderr);
         // Pointer/keyboard grab is released by update_menu_input_grab once
         // buttons/keys are up.
     }
-    update_input_shape(o);
 }
 
 void recompute_layout(LinuxOverlay& o) {
@@ -2358,15 +2374,15 @@ bool create_overlay(LinuxOverlay& o) {
     o.key_ctrl_l = XKeysymToKeycode(o.dpy, XK_Control_L);
     o.key_ctrl_r = XKeysymToKeycode(o.dpy, XK_Control_R);
 
-    // Start with the menu closed: no grabs and an empty input shape, so the
-    // overlay cannot interfere with the game before INSERT is pressed.
+    // Start completely dormant: the X11 window is created but NOT mapped and
+    // no input shape / grabs are applied until INSERT is pressed. This makes
+    // INJECT side-effect free for the game (no overlay window on screen).
     o.menu_open = false;
-    update_input_shape(o);
-    XMapRaised(o.dpy, o.win);
+    o.window_mapped = false;
     XFlush(o.dpy);
     g_screen_w.store(o.width);
     g_screen_h.store(o.height);
-    std::fprintf(stderr, "[overlay] external top-level window mapped (%dx%d), menu closed\n",
+    std::fprintf(stderr, "[overlay] X11 window created (%dx%d, unmapped; INSERT shows it)\n",
                  o.width, o.height);
     std::fflush(stderr);
 
@@ -3245,7 +3261,7 @@ void update_bounding_shape(LinuxOverlay& o, const OverlayFrame& frame) {
 }
 
 void render_overlay(LinuxOverlay& o, const OverlayFrame& frame) {
-    if (!o.cr) return;
+    if (!o.cr || !o.window_mapped) return;
     g_text_scale = cfg::font_factor();
     g_pulse = 0.85 + 0.15 * std::sin(seconds_now() * 2.2);
     refresh_accent();
@@ -3486,7 +3502,7 @@ void overlay_thread() {
                 }
             }
         }
-        if (now - last_raise >= std::chrono::milliseconds(500)) {
+        if (o.window_mapped && now - last_raise >= std::chrono::milliseconds(500)) {
             last_raise = now;
             XRaiseWindow(o.dpy, o.win);
         }
