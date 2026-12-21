@@ -1072,9 +1072,8 @@ struct Menu::Impl {
     bool save_now() const { return save_config_file(config_path, cfg); }
 
     void save_geometry() {
-        dirty = true;
         dirty_at = 0.0;
-        save_now();
+        if (save_now()) dirty = false;
     }
 
     void handle_input(const ImVec2& display, float dt) {
@@ -1690,7 +1689,8 @@ struct Menu::Impl {
             waiting_keybind = 0;
             resizing = false;
             dragging = false;
-            save_now();
+            dirty_at = 0.0;
+            if (save_now()) dirty = false;
         }
     }
 };
