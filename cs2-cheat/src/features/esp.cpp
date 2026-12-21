@@ -223,6 +223,30 @@ std::uintptr_t detect_stride_loose(const memory::Memory& mem, std::uintptr_t lis
     return 0;
 }
 
+// Osiris-style BoundingBox: project the 8 corners of the player OBB
+// (mins/maxs around the pawn origin) and derive the on-screen rectangle from
+// the projected hull. Corners are stored for 3D / 3D-corners box styles.
+bool project_player_obb(const float matrix[16], const Vec3& origin, int screen_w, int screen_h,
+                        float& min_x, float& min_y, float& max_x, float& max_y,
+                        std::array<render::BonePoint, 8>& corners) {
+    const Vec3 mins{origin.x - 36.0f, origin.y - 36.0f, origin.z};
+    const Vec3 maxs{origin.x + 36.0f, origin.y + 36.0f, origin.z + 72.0f};
+    min_x = min_y = 1.0e9f;
+    max_x = max_y = -1.0e9f;
+    for (int i = 0; i < 8; ++i) {
+        const Vec3 point{(i & 1) ? maxs.x : mins.x, (i & 2) ? maxs.y : mins.y,
+                         (i & 4) ? maxs.z : mins.z};
+        float sx = 0.0f, sy = 0.0f;
+        if (!world_to_screen(matrix, point, screen_w, screen_h, sx, sy)) return false;
+        corners[static_cast<std::size_t>(i)] = render::BonePoint{sx, sy};
+        min_x = std::min(min_x, sx);
+        min_y = std::min(min_y, sy);
+        max_x = std::max(max_x, sx);
+        max_y = std::max(max_y, sy);
+    }
+    return true;
+}
+
 } // namespace
 
 void collect_esp(const memory::Memory& mem, const EspInput& in,
@@ -313,7 +337,26 @@ void collect_esp(const memory::Memory& mem, const EspInput& in,
                                              feet_x, feet_y);
         const bool head_ok = world_to_screen(view_matrix, head, in.screen_w, in.screen_h,
                                              head_x, head_y);
-        if (!feet_ok || !head_ok) {
+
+        std::array<render::BonePoint, 8> corners{};
+        float min_x = 0.0f, min_y = 0.0f, max_x = 0.0f, max_y = 0.0f;
+        const bool corners_ok = project_player_obb(view_matrix, origin, in.screen_w, in.screen_h,
+                                                   min_x, min_y, max_x, max_y, corners);
+
+        float top = 0.0f, bottom = 0.0f, height = 0.0f, width = 0.0f, center_x = 0.0f;
+        if (corners_ok) {
+            top = min_y;
+            bottom = max_y;
+            height = bottom - top;
+            width = std::max(6.0f, max_x - min_x);
+            center_x = (min_x + max_x) * 0.5f;
+        } else if (feet_ok && head_ok) {
+            top = std::min(feet_y, head_y);
+            bottom = std::max(feet_y, head_y);
+            height = bottom - top;
+            width = std::max(6.0f, height * 0.45f);
+            center_x = (feet_x + head_x) * 0.5f;
+        } else {
             float dx_dir = 0.0f, dy_dir = 0.0f;
             if (arrow_direction(view_matrix, origin, dx_dir, dy_dir)) {
                 render::OffscreenArrow arrow;
@@ -325,13 +368,7 @@ void collect_esp(const memory::Memory& mem, const EspInput& in,
             }
             continue;
         }
-
-        const float top = std::min(feet_y, head_y);
-        const float bottom = std::max(feet_y, head_y);
-        const float height = bottom - top;
         if (height < 4.0f || height > static_cast<float>(in.screen_h) * 2.0f) continue;
-        const float width = std::max(6.0f, height * 0.45f);
-        const float center_x = (feet_x + head_x) * 0.5f;
 
         if (center_x + width * 0.5f < 0.0f || center_x - width * 0.5f > in.screen_w ||
             bottom < 0.0f || top > in.screen_h) {
@@ -352,6 +389,8 @@ void collect_esp(const memory::Memory& mem, const EspInput& in,
         box.y = top;
         box.w = width;
         box.h = height;
+        box.corners = corners;
+        box.corners_valid = corners_ok;
         box.health = health;
         box.team = team;
         box.teammate = teammate;
@@ -482,6 +521,15 @@ void collect_esp(const memory::Memory& mem, const EspInput& in,
                 box.y = top;
                 box.w = width;
                 box.h = height;
+                {
+                    float bmin_x = 0, bmin_y = 0, bmax_x = 0, bmax_y = 0;
+                    std::array<render::BonePoint, 8> corners{};
+                    if (project_player_obb(view_matrix, origin, in.screen_w, in.screen_h,
+                                           bmin_x, bmin_y, bmax_x, bmax_y, corners)) {
+                        box.corners = corners;
+                        box.corners_valid = true;
+                    }
+                }
                 box.health = std::clamp(health, 0, 100);
                 box.team = static_cast<int>(team_byte);
                 const bool teammate = box.team != 0 && in.local_team != 0 &&

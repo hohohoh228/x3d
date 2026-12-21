@@ -12,6 +12,7 @@ set(CORE_SOURCES
     src/offsets/updater.cpp
     src/features/esp.cpp
     src/features/aimbot.cpp
+    src/features/skin_changer.cpp
     src/features/misc.cpp
 )
 

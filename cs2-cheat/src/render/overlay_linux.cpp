@@ -1412,16 +1412,17 @@ void draw_esp(cairo_t* cr, const OverlayFrame& frame, double ui) {
             if (cfg::esp_boxes.load()) {
                 const double bw = std::max(1.0, cfg::box_thickness_px.load() * ui);
                 const double radius = cfg::box_radius_px.load() * ui;
-                const int style = std::clamp(cfg::box_style_index.load(), 0, 3);
-                if (glow > 0.01) {
+                const int style = std::clamp(cfg::box_style_index.load(), 0, 5);
+                const bool style_3d = style >= 4;
+                if (glow > 0.01 && !style_3d) {
                     esp_glow_path_rect(cr, x, y, w, h, box_col, bop, glow, radius);
                 }
-                if (cfg::box_fill_pct.load() > 0) {
+                if (!style_3d && cfg::box_fill_pct.load() > 0) {
                     set_color(cr, box_col, pct01(cfg::box_fill_pct.load()) * bop);
                     rounded_rect(cr, x, y, w, h, radius);
                     cairo_fill(cr);
                 }
-                if (cfg::box_outline.load()) {
+                if (!style_3d && cfg::box_outline.load()) {
                     set_color(cr, rgb(255, 26, 26), 0.85 * bop);
                     cairo_set_line_width(cr, 1.0);
                     rounded_rect(cr, x - 2.0 * ui, y - 2.0 * ui, w + 4.0 * ui, h + 4.0 * ui,
@@ -1429,7 +1430,39 @@ void draw_esp(cairo_t* cr, const OverlayFrame& frame, double ui) {
                     cairo_stroke(cr);
                 }
                 const Rgb accent = esp_palette(2);
-                if (style == 0 || style == 3) {
+                if (style_3d) {
+                    if (box.corners_valid) {
+                        set_color(cr, box_col, bop);
+                        cairo_set_line_width(cr, bw);
+                        for (int i = 0; i < 8; ++i) {
+                            for (int bit = 1; bit <= 4; bit <<= 1) {
+                                if (i & bit) continue;
+                                const BonePoint& p0 = box.corners[static_cast<std::size_t>(i)];
+                                const BonePoint& p1 =
+                                    box.corners[static_cast<std::size_t>(i | bit)];
+                                if (style == 4) {
+                                    cairo_move_to(cr, p0.x, p0.y);
+                                    cairo_line_to(cr, p1.x, p1.y);
+                                    cairo_stroke(cr);
+                                } else {
+                                    cairo_move_to(cr, p0.x, p0.y);
+                                    cairo_line_to(cr, p0.x * 0.75 + p1.x * 0.25,
+                                                  p0.y * 0.75 + p1.y * 0.25);
+                                    cairo_stroke(cr);
+                                    cairo_move_to(cr, p0.x * 0.25 + p1.x * 0.75,
+                                                  p0.y * 0.25 + p1.y * 0.75);
+                                    cairo_line_to(cr, p1.x, p1.y);
+                                    cairo_stroke(cr);
+                                }
+                            }
+                        }
+                    } else {
+                        rounded_rect(cr, x, y, w, h, radius);
+                        set_color(cr, box_col, bop);
+                        cairo_set_line_width(cr, bw);
+                        cairo_stroke(cr);
+                    }
+                } else if (style == 0 || style == 3) {
                     if (style == 3 || cfg::glow_gradient.load()) {
                         for (int s = 0; s < 4; ++s) {
                             const double x0 = (s == 0 || s == 2) ? x : x + w;

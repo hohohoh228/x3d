@@ -19,6 +19,7 @@
 #include "config.h"
 #include "features/aimbot.h"
 #include "features/esp.h"
+#include "features/skin_changer.h"
 #include "memory/memory.h"
 #include "offsets/codec.h"
 #include "offsets/offsets.h"
@@ -189,6 +190,7 @@ std::vector<BoolField> bool_fields() {
         {"section_collapse", &cfg::section_collapse},
         {"blur_background", &cfg::blur_background},
         {"skin_changer", &cfg::skin_changer},
+        {"skin_stattrak_enabled", &cfg::skin_stattrak_enabled},
         {"collapsed_0", &cfg::section_collapsed[0]},
         {"collapsed_1", &cfg::section_collapsed[1]},
         {"collapsed_2", &cfg::section_collapsed[2]},
@@ -283,6 +285,11 @@ std::vector<IntField> int_fields() {
         {"aim_key_index", &cfg::aim_key_index, 0, 2},
         {"aim_smooth", &cfg::aim_smooth, 1, 20},
         {"aim_bone_index", &cfg::aim_bone_index, 0, 2},
+        {"skin_weapon_index", &cfg::skin_weapon_index, 0, skins::kSkinWeaponCount - 1},
+        {"skin_index", &cfg::skin_index, 0, 255},
+        {"skin_wear_pct", &cfg::skin_wear_pct, 0, 100},
+        {"skin_pattern_seed", &cfg::skin_pattern_seed, 0, 1000},
+        {"skin_stattrak_count", &cfg::skin_stattrak_count, 0, 9999},
         {"box_style_index", &cfg::box_style_index, 0, 3},
         {"box_thickness_px", &cfg::box_thickness_px, 1, 5},
         {"box_radius_px", &cfg::box_radius_px, 0, 12},
@@ -627,6 +634,7 @@ int run(const Options& options) {
                                                 velocity[2] * velocity[2]);
                     }
                 }
+                features::run_skin_changer(mem, client, pawn);
                 if (!announced) {
                     announced = true;
                     log_line(options.console, " OK ",

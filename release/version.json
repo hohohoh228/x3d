@@ -1,6 +1,6 @@
 {
-  "version": "v0.9.1",
-  "cheat_version": "v0.9.1",
+  "version": "v0.9.2",
+  "cheat_version": "v0.9.2",
   "windows_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.exe",
   "windows_dll_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.dll",
   "linux_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat",
@@ -9,5 +9,5 @@
   "linux_app_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d-linux",
   "windows_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.ico",
   "linux_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.png",
-  "notes": "v0.9.1: compact X3D menu rewrite for Linux and Windows. Removed right panel (PAYLOAD BUDGET / ACTIVE MODULES / PROFILES / COUNTERPLAY) and COST/OVERHEAD rows. Narrow left section rail (01 VISION..06 CUSTOM) + single-column feature list with [ ON ]/[OFF] toggle, title and +/- expander. Smooth ~0.2s accordion expansion (only one feature open at a time) with inline checkboxes, sliders and value choices; VISION order Skeleton, Names, Distance, Head Circle, Health Bar, Weapons, Armor Bar, Glow (+ Box ESP, Snaplines, Arrows, View Direction, Filters). Single-line top bar: x3d://cs2 | CONNECTED | FPS: <real CS2 fps> | PING: <real ping or -> | BUILD 0.9.1 + PANIC + [X]. Footer shows only INSERT menu, ESC close, END panic. Drag by title, resize by any edge/corner, clamped to screen, geometry and open card persisted in overlay.json. Input capture/cursor behavior unchanged (INSERT/ESC without CS2 pause menu, END panic)."
+  "notes": "v0.9.2: ESP projection ported from Osiris (8-corner OBB bounding box -> screen min/max + 3D vertices; new box styles 3D and 3D CORNERS). Skin changer ported from FemboyChanger logic (CPlayer_WeaponServices::m_hMyWeapons -> C_EconItemView/C_EconEntity fallback paint kit/seed/wear/StatTrak, in-place CAttributeList updates, knife definition swap, gloves via C_CSPlayerPawn::m_EconGloves/m_bNeedToReApplyGloves). LOADOUT -> SKIN_CHANGER menu with embedded catalog of 63 weapons and 2106 skins, WEAR, PATTERN SEED, STATTRACK and STATTRACK COUNT; skin_* settings persisted in overlay.json. Schema offsets from cs2-dumper (client_dll.hpp 2026-11-24, offsets.hpp 2026-12-08)."
 }

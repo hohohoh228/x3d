@@ -8,9 +8,11 @@
 #include <string>
 #include <vector>
 
+#include "features/skins_catalog.h"
+
 namespace cfg {
 
-inline constexpr const char* kVersion = "v0.9.1";
+inline constexpr const char* kVersion = "v0.9.2";
 
 // ---------------------------------------------------------------------------
 // Runtime settings toggled from the in-game overlay menu. Atomic because the
@@ -111,7 +113,14 @@ inline std::atomic<bool> watermark_version{false};
 inline std::atomic<bool> watermark_only_menu{true}; // hide watermark while menu closed
 inline std::atomic<bool> show_active_features{true};
 inline std::atomic<bool> show_fps{true};
-inline std::atomic<bool> skin_changer{false}; // placeholder, no skin logic yet
+inline std::atomic<bool> skin_changer{false};
+// Skin changer selection (embedded catalog: 63 weapons, 2106 skins).
+inline std::atomic<int> skin_weapon_index{0};
+inline std::atomic<int> skin_index{0};
+inline std::atomic<int> skin_wear_pct{0};        // 0..100 % (0 -> 0.001 factory new)
+inline std::atomic<int> skin_pattern_seed{0};    // 0..1000
+inline std::atomic<bool> skin_stattrak_enabled{false};
+inline std::atomic<int> skin_stattrak_count{1};  // 0..9999
 inline std::atomic<bool> menu_shadow{true};
 // Panic button / hotkey: immediately stops the cheat and removes the overlay.
 inline std::atomic<bool> panic{false};
@@ -354,7 +363,7 @@ inline MenuItem header_item(int tab, const char* label) {
 
 // Single source of truth for the menu rows on Windows and Linux so both
 // overlays look and behave the same.
-inline const char* const* box_style_options() { static const char* const o[] = {"FULL", "CORNER", "DASHED", "GRADIENT"}; return o; }
+inline const char* const* box_style_options() { static const char* const o[] = {"FULL", "CORNER", "DASHED", "GRADIENT", "3D", "3D CORNERS"}; return o; }
 inline const char* const* bar_pos_options() { static const char* const o[] = {"LEFT", "RIGHT", "TOP", "BOTTOM"}; return o; }
 inline const char* const* onoff_color_options() { static const char* const o[] = {"DYNAMIC", "STATIC"}; return o; }
 inline const char* const* distance_unit_options() { static const char* const o[] = {"METERS", "FEET"}; return o; }
@@ -387,7 +396,7 @@ inline std::vector<MenuItem> menu_items() {
     add_group(kTabEsp, "// ESP BOX", &esp_boxes, {
         toggle_item(kTabEsp, "ESP", &esp_enabled),
         toggle_item(kTabEsp, "BOXES", &esp_boxes),
-        choice_item(kTabEsp, "BOX STYLE", &box_style_index, box_style_options(), 4),
+        choice_item(kTabEsp, "BOX STYLE", &box_style_index, box_style_options(), 6),
         range_item(kTabEsp, "BOX THICKNESS", &box_thickness_px, 1, 5, 1, " px"),
         range_item(kTabEsp, "BOX RADIUS", &box_radius_px, 0, 12, 1, " px"),
         range_item(kTabEsp, "BOX FILL", &box_fill_pct, 0, 50, 2, "%"),
@@ -574,6 +583,15 @@ inline std::vector<MenuItem> menu_items() {
     // -----------------------------------------------------------------------
     add_group(kTabSkins, "// SKINS // CHANGER", &skin_changer, {
         toggle_item(kTabSkins, "SKIN CHANGER", &skin_changer),
+        choice_item(kTabSkins, "SKIN WEAPON", &skin_weapon_index, skins::weapon_names(),
+                    skins::kSkinWeaponCount),
+        choice_item(kTabSkins, "SKIN", &skin_index,
+                    skins::skin_weapon(skin_weapon_index.load()).skin_names,
+                    skins::skin_weapon(skin_weapon_index.load()).skin_count),
+        range_item(kTabSkins, "SKIN WEAR", &skin_wear_pct, 0, 100, 1, "%"),
+        range_item(kTabSkins, "SKIN SEED", &skin_pattern_seed, 0, 1000, 1, ""),
+        toggle_item(kTabSkins, "STATTRACK", &skin_stattrak_enabled),
+        range_item(kTabSkins, "STATTRACK COUNT", &skin_stattrak_count, 0, 9999, 10, ""),
     });
 
     // -----------------------------------------------------------------------
@@ -775,7 +793,7 @@ inline std::vector<UiCard> ui_cards() {
         &esp_boxes, 2, "0.4ms", nullptr, {
             toggle_item(0, "ESP MASTER", &esp_enabled),
             toggle_item(0, "BOXES", &esp_boxes),
-            choice_item(0, "BOX STYLE", &box_style_index, box_style_options(), 4),
+            choice_item(0, "BOX STYLE", &box_style_index, box_style_options(), 6),
             range_item(0, "BOX THICKNESS", &box_thickness_px, 1, 5, 1, " px"),
             range_item(0, "BOX RADIUS", &box_radius_px, 0, 12, 1, " px"),
             range_item(0, "BOX FILL", &box_fill_pct, 0, 50, 2, "%"),
@@ -869,8 +887,21 @@ inline std::vector<UiCard> ui_cards() {
         });
 
     // [05] LOADOUT
-    add(4, "skin_changer", "SKIN_CHANGER", "Change local weapon skins without touching the server.",
-        &skin_changer, 2, "0.4ms", "not implemented in this build", {});
+    {
+        const skins::SkinWeaponInfo& sw = skins::skin_weapon(skin_weapon_index.load());
+        add(4, "skin_changer", "SKIN_CHANGER",
+            "Local weapon, knife and glove skins from the embedded catalog.",
+            &skin_changer, 2, "0.4ms", nullptr, {
+                toggle_item(0, "SKIN CHANGER", &skin_changer),
+                choice_item(0, "WEAPON", &skin_weapon_index, skins::weapon_names(),
+                            skins::kSkinWeaponCount),
+                choice_item(0, "SKIN", &skin_index, sw.skin_names, sw.skin_count),
+                range_item(0, "WEAR", &skin_wear_pct, 0, 100, 1, "%"),
+                range_item(0, "PATTERN SEED", &skin_pattern_seed, 0, 1000, 1, ""),
+                toggle_item(0, "STATTRACK", &skin_stattrak_enabled),
+                range_item(0, "STATTRACK COUNT", &skin_stattrak_count, 0, 9999, 10, ""),
+            });
+    }
 
     // [06] CUSTOM
     add(5, "theme", "THEME", "Accent, glow, radius, typography and backdrop effects.",
@@ -1301,6 +1332,13 @@ inline void reset_setting_defaults() {
     wm_opacity.store(90);
     watermark_color_index.store(0);
     show_keybinds.store(true);
+    skin_changer.store(false);
+    skin_weapon_index.store(0);
+    skin_index.store(0);
+    skin_wear_pct.store(0);
+    skin_pattern_seed.store(0);
+    skin_stattrak_enabled.store(false);
+    skin_stattrak_count.store(1);
     push_event("settings reset to defaults");
 }
 

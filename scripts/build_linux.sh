@@ -59,6 +59,7 @@ CHEAT_CORE_SOURCES=(
     "${OFFSETS_SOURCES[@]}"
     cs2-cheat/src/features/esp.cpp
     cs2-cheat/src/features/aimbot.cpp
+    cs2-cheat/src/features/skin_changer.cpp
     cs2-cheat/src/features/misc.cpp
     cs2-cheat/src/render/overlay_linux.cpp
     cs2-cheat/src/memory/memory_linux.cpp

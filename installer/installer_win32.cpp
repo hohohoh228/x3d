@@ -722,7 +722,7 @@ void paint(HDC dc, int width, int height) {
     if (g_app.phase == Phase::Failed) status_color = kWhite;
     draw_text(dc, status_text(), RECT{S(28) + cap_w + S(8), status_top, S(260), status_bottom},
               status_color, g_app.fontSmall, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
-    draw_text(dc, L"SETUP // v0.9.1", RECT{S(kWinW / 2), status_top, S(kWinW - 28), status_bottom},
+    draw_text(dc, L"SETUP // v0.9.2", RECT{S(kWinW / 2), status_top, S(kWinW - 28), status_bottom},
               kTextDim, g_app.fontSmall, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);
 
     // Log panel.
@@ -777,7 +777,7 @@ void paint(HDC dc, int width, int height) {
               DT_CENTER | DT_VCENTER | DT_SINGLELINE, S(2));
 
     // Footer.
-    draw_text(dc, L"v0.9.1 // x3d + cs2-cheat setup", RECT{S(28), S(444), S(kWinW / 2), S(462)},
+    draw_text(dc, L"v0.9.2 // x3d + cs2-cheat setup", RECT{S(28), S(444), S(kWinW / 2), S(462)},
               RGB(111, 34, 34), g_app.fontSmall, DT_LEFT | DT_VCENTER | DT_SINGLELINE);
     draw_text(dc, L"installs to %LOCALAPPDATA%\\x3d", RECT{S(kWinW / 2), S(444), S(kWinW - 28), S(462)},
               RGB(111, 34, 34), g_app.fontSmall, DT_RIGHT | DT_VCENTER | DT_SINGLELINE);

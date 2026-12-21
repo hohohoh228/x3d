@@ -29,6 +29,9 @@ struct EspBox {
     std::string weapon;
     std::array<BonePoint, 24> bones{};
     std::array<bool, 24> bone_valid{};
+    // Osiris-style 8-corner OBB projected to screen (bit0=x, bit1=y, bit2=z).
+    std::array<BonePoint, 8> corners{};
+    bool corners_valid = false;
     bool has_view = false;
     float view_x1 = 0.0f;
     float view_y1 = 0.0f;
