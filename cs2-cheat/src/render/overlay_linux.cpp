@@ -1935,7 +1935,9 @@ bool create_buffers(LinuxOverlay& o) {
 void update_input_shape(LinuxOverlay& o) {
     if (!o.dpy || !o.win) return;
     if (!o.menu_open) {
-        XShapeCombineMask(o.dpy, o.win, ShapeInput, 0, 0, None, ShapeSet);
+        // Fully click-through while the menu is closed.
+        XShapeCombineRectangles(o.dpy, o.win, ShapeInput, 0, 0, nullptr, 0, ShapeSet,
+                                Unsorted);
     } else {
         // While the menu is open the overlay accepts pointer input over the
         // whole window; clicks outside the panel are ignored by the menu and
@@ -2236,82 +2238,12 @@ Window find_game_window(Display* dpy, Window root, Window exclude, unsigned long
     return best;
 }
 
-bool embed_in_game_window(LinuxOverlay& o, Window game) {
-    if (!o.dpy || !o.win || !game) return false;
-    o.game_win = game;
-    o.embedded = true;
-    XReparentWindow(o.dpy, o.win, game, 0, 0);
-
-    XWindowAttributes attrs{};
-    if (!XGetWindowAttributes(o.dpy, game, &attrs)) return false;
-    if (attrs.width <= 0 || attrs.height <= 0) return false;
-    o.width = attrs.width;
-    o.height = attrs.height;
-    o.ui = std::clamp(static_cast<double>(o.height) / 1080.0, 1.0, 2.5);
-    recompute_layout(o);
-    XMoveResizeWindow(o.dpy, o.win, 0, 0, static_cast<unsigned int>(o.width),
-                      static_cast<unsigned int>(o.height));
-    if (!create_buffers(o)) return false;
-    center_menu(o);
-    update_input_shape(o);
-    g_screen_w.store(o.width);
-    g_screen_h.store(o.height);
-    XMapRaised(o.dpy, o.win);
-    XFlush(o.dpy);
-    return true;
-}
-
-void detach_to_root(LinuxOverlay& o) {
-    if (!o.dpy || !o.win) return;
-    o.embedded = false;
-    o.game_win = 0;
-    XReparentWindow(o.dpy, o.win, o.root, 0, 0);
-    XWindowAttributes root_attrs{};
-    if (XGetWindowAttributes(o.dpy, o.root, &root_attrs) && root_attrs.width > 0 &&
-        root_attrs.height > 0) {
-        o.width = root_attrs.width;
-        o.height = root_attrs.height;
-        o.ui = std::clamp(static_cast<double>(o.height) / 1080.0, 1.0, 2.5);
-        recompute_layout(o);
-        XMoveResizeWindow(o.dpy, o.win, 0, 0, static_cast<unsigned int>(o.width),
-                          static_cast<unsigned int>(o.height));
-        if (create_buffers(o)) {
-            center_menu(o);
-            update_input_shape(o);
-            g_screen_w.store(o.width);
-            g_screen_h.store(o.height);
-        }
-    }
-    XMapRaised(o.dpy, o.win);
-    XFlush(o.dpy);
-}
-
 bool follow_game_window(LinuxOverlay& o) {
-    if (!o.dpy || !o.win) return false;
-    const unsigned long target_pid = g_target_pid.load();
-    Window current = o.game_win;
-    bool valid = false;
-    if (current) {
-        XWindowAttributes attrs{};
-        valid = XGetWindowAttributes(o.dpy, current, &attrs) && attrs.width > 0 && attrs.height > 0;
-        if (valid && !o.embedded) valid = false;
-    }
-    if (!valid) {
-        current = find_game_window(o.dpy, o.root, o.win, target_pid);
-        if (current) return embed_in_game_window(o, current);
-        if (o.embedded) {
-            detach_to_root(o);
-            return true;
-        }
-        return false;
-    }
-
-    XWindowAttributes attrs{};
-    if (!XGetWindowAttributes(o.dpy, current, &attrs)) return false;
-    if (attrs.width <= 0 || attrs.height <= 0) return false;
-    if (attrs.width != o.width || attrs.height != o.height) {
-        return resize_overlay(o, attrs.width, attrs.height);
-    }
+    // External overlay: never reparent into the CS2 window. Reparenting our
+    // overlay into the game window sent Reparent/Configure events into CS2
+    // (Proton/Wine) and crashed the game on INJECT. Keep a top-level
+    // override-redirect window covering the screen instead.
+    (void)o;
     return false;
 }
 
@@ -2427,12 +2359,7 @@ bool create_overlay(LinuxOverlay& o) {
     g_screen_w.store(o.width);
     g_screen_h.store(o.height);
 
-    // If CS2's window already exists, reparent the overlay into it so the
-    // menu/ESP render as part of the game window rather than a desktop window.
-    const unsigned long target_pid = g_target_pid.load();
-    if (Window game = find_game_window(o.dpy, o.root, o.win, target_pid)) {
-        embed_in_game_window(o, game);
-    }
+    // Top-level override-redirect overlay (no XReparentWindow into CS2).
     return true;
 }
 
