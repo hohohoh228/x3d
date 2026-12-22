@@ -1,6 +1,6 @@
 {
-  "version": "v0.9.11",
-  "cheat_version": "v0.9.11",
+  "version": "v0.9.12",
+  "cheat_version": "v0.9.12",
   "windows_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.exe",
   "windows_dll_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat.dll",
   "linux_url": "https://github.com/hohohoh228/x3d/releases/latest/download/cs2-cheat",
@@ -9,5 +9,5 @@
   "linux_app_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d-linux",
   "windows_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.ico",
   "linux_icon_url": "https://github.com/hohohoh228/x3d/releases/latest/download/x3d.png",
-  "notes": "v0.9.11: Linux helper creates the X11 overlay window unmapped at startup and does not map/shape/grab anything until INSERT is pressed. INJECT now only attaches to CS2 memory and reads; no overlay window is shown to the compositor at inject time (diagnostic for CS2 crash on INJECT). Logs: \"[overlay] X11 window created (unmapped; INSERT shows it)\", \"[overlay] INSERT: mapping X11 window and grabbing input\"."
+  "notes": "v0.9.12: Linux helper creates NO X11 window/colormap/pixmap at INJECT; only XOpenDisplay + XQueryKeymap for INSERT polling. The overlay window is created and mapped on first INSERT, unmapped on close. INJECT only attaches to memory and reads (config flags logged; skinchanger/aimbot default off). If CS2 still crashes at INJECT, cause is not X11/overlay injection but memory attach/target process/anti-cheat."
 }

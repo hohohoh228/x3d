@@ -2041,6 +2041,8 @@ void center_menu(LinuxOverlay& o) {
     if (o.menu_pos_user_set) remember_menu_pos(o);
 }
 
+bool ensure_overlay_window(LinuxOverlay& o);
+
 void finish_text_edit(LinuxOverlay& o);
 void end_search_edit(LinuxOverlay& o);
 
@@ -2048,6 +2050,10 @@ void set_menu_open(LinuxOverlay& o, bool open) {
     if (o.menu_open == open) return;
     o.menu_open = open;
     if (open) {
+        if (!o.win && !ensure_overlay_window(o)) {
+            o.menu_open = false;
+            return;
+        }
         center_menu(o);
         if (!o.window_mapped) {
             std::fprintf(stderr, "[overlay] INSERT: mapping X11 window and grabbing input\n");
@@ -2133,14 +2139,16 @@ void recompute_layout(LinuxOverlay& o) {
 
 bool resize_overlay(LinuxOverlay& o, int width, int height) {
     if (width <= 0 || height <= 0) return false;
-    if (width == o.width && height == o.height && o.pixmap) return true;
+    if (width == o.width && height == o.height && (!o.win || o.pixmap)) return true;
     o.width = width;
     o.height = height;
     o.ui = std::clamp(static_cast<double>(height) / 1080.0, 1.0, 2.5);
     recompute_layout(o);
-    XMoveResizeWindow(o.dpy, o.win, 0, 0, static_cast<unsigned int>(width),
-                      static_cast<unsigned int>(height));
-    if (!create_buffers(o)) return false;
+    if (o.win) {
+        XMoveResizeWindow(o.dpy, o.win, 0, 0, static_cast<unsigned int>(width),
+                          static_cast<unsigned int>(height));
+        if (!create_buffers(o)) return false;
+    }
     center_menu(o);
     update_input_shape(o);
     g_screen_w.store(width);
@@ -2270,6 +2278,9 @@ bool follow_game_window(LinuxOverlay& o) {
 }
 
 bool create_overlay(LinuxOverlay& o) {
+    // Minimal startup: only connect to X11 and resolve keycodes. No window,
+    // colormap, cursor, GC, pixmap or ARGB visual is created until the user
+    // presses INSERT. This keeps INJECT completely side-effect free for CS2.
     o.dpy = XOpenDisplay(nullptr);
     if (!o.dpy) return false;
     o.prev_error_handler = XSetErrorHandler(ignore_x_error);
@@ -2284,10 +2295,49 @@ bool create_overlay(LinuxOverlay& o) {
         return false;
     }
 
+    XWindowAttributes root_attrs{};
+    XGetWindowAttributes(o.dpy, o.root, &root_attrs);
+    o.width = root_attrs.width > 0 ? root_attrs.width : 1920;
+    o.height = root_attrs.height > 0 ? root_attrs.height : 1080;
+    o.ui = std::clamp(static_cast<double>(o.height) / 1080.0, 1.0, 2.5);
+    recompute_layout(o);
+    center_menu(o);
+
+    o.key_insert = XKeysymToKeycode(o.dpy, XK_Insert);
+    o.key_escape = XKeysymToKeycode(o.dpy, XK_Escape);
+    o.key_end = XKeysymToKeycode(o.dpy, XK_End);
+    o.key_up = XKeysymToKeycode(o.dpy, XK_Up);
+    o.key_down = XKeysymToKeycode(o.dpy, XK_Down);
+    o.key_return = XKeysymToKeycode(o.dpy, XK_Return);
+    o.key_w = XKeysymToKeycode(o.dpy, XK_w);
+    o.key_a = XKeysymToKeycode(o.dpy, XK_a);
+    o.key_s = XKeysymToKeycode(o.dpy, XK_s);
+    o.key_d = XKeysymToKeycode(o.dpy, XK_d);
+    o.key_space = XKeysymToKeycode(o.dpy, XK_space);
+    o.key_shift_l = XKeysymToKeycode(o.dpy, XK_Shift_L);
+    o.key_shift_r = XKeysymToKeycode(o.dpy, XK_Shift_R);
+    o.key_ctrl_l = XKeysymToKeycode(o.dpy, XK_Control_L);
+    o.key_ctrl_r = XKeysymToKeycode(o.dpy, XK_Control_R);
+
+    o.menu_open = false;
+    o.window_mapped = false;
+    XFlush(o.dpy);
+    g_screen_w.store(o.width);
+    g_screen_h.store(o.height);
+    std::fprintf(stderr, "[overlay] X11 display connected (%dx%d, no window created yet; INSERT creates it)\n",
+                 o.width, o.height);
+    std::fflush(stderr);
+    return true;
+}
+
+// Creates the top-level override-redirect ARGB window on first INSERT.
+bool ensure_overlay_window(LinuxOverlay& o) {
+    if (o.win) return true;
+    if (!o.dpy) return false;
     XVisualInfo vinfo{};
     if (!XMatchVisualInfo(o.dpy, o.screen, 32, TrueColor, &vinfo)) {
-        XCloseDisplay(o.dpy);
-        o.dpy = nullptr;
+        std::fprintf(stderr, "[overlay] no 32-bit ARGB visual on this display\n");
+        std::fflush(stderr);
         return false;
     }
     o.visual = vinfo.visual;
@@ -2296,11 +2346,13 @@ bool create_overlay(LinuxOverlay& o) {
 
     XWindowAttributes root_attrs{};
     XGetWindowAttributes(o.dpy, o.root, &root_attrs);
-    o.width = root_attrs.width;
-    o.height = root_attrs.height;
-    o.ui = std::clamp(static_cast<double>(o.height) / 1080.0, 1.0, 2.5);
-    recompute_layout(o);
-    center_menu(o);
+    if (root_attrs.width > 0 && root_attrs.height > 0) {
+        o.width = root_attrs.width;
+        o.height = root_attrs.height;
+        o.ui = std::clamp(static_cast<double>(o.height) / 1080.0, 1.0, 2.5);
+        recompute_layout(o);
+        center_menu(o);
+    }
 
     XSetWindowAttributes attrs{};
     attrs.colormap = o.colormap;
@@ -2316,11 +2368,7 @@ bool create_overlay(LinuxOverlay& o) {
                           CWColormap | CWBackPixel | CWBorderPixel | CWOverrideRedirect |
                               CWEventMask,
                           &attrs);
-    if (!o.win) {
-        XCloseDisplay(o.dpy);
-        o.dpy = nullptr;
-        return false;
-    }
+    if (!o.win) return false;
 
     XStoreName(o.dpy, o.win, "x3d://cs2 overlay");
     XClassHint class_hint{};
@@ -2352,41 +2400,14 @@ bool create_overlay(LinuxOverlay& o) {
 
     if (!create_buffers(o)) {
         XFreeGC(o.dpy, o.gc);
+        o.gc = nullptr;
         XDestroyWindow(o.dpy, o.win);
-        XCloseDisplay(o.dpy);
-        o.dpy = nullptr;
+        o.win = 0;
         return false;
     }
-
-    o.key_insert = XKeysymToKeycode(o.dpy, XK_Insert);
-    o.key_escape = XKeysymToKeycode(o.dpy, XK_Escape);
-    o.key_end = XKeysymToKeycode(o.dpy, XK_End);
-    o.key_up = XKeysymToKeycode(o.dpy, XK_Up);
-    o.key_down = XKeysymToKeycode(o.dpy, XK_Down);
-    o.key_return = XKeysymToKeycode(o.dpy, XK_Return);
-    o.key_w = XKeysymToKeycode(o.dpy, XK_w);
-    o.key_a = XKeysymToKeycode(o.dpy, XK_a);
-    o.key_s = XKeysymToKeycode(o.dpy, XK_s);
-    o.key_d = XKeysymToKeycode(o.dpy, XK_d);
-    o.key_space = XKeysymToKeycode(o.dpy, XK_space);
-    o.key_shift_l = XKeysymToKeycode(o.dpy, XK_Shift_L);
-    o.key_shift_r = XKeysymToKeycode(o.dpy, XK_Shift_R);
-    o.key_ctrl_l = XKeysymToKeycode(o.dpy, XK_Control_L);
-    o.key_ctrl_r = XKeysymToKeycode(o.dpy, XK_Control_R);
-
-    // Start completely dormant: the X11 window is created but NOT mapped and
-    // no input shape / grabs are applied until INSERT is pressed. This makes
-    // INJECT side-effect free for the game (no overlay window on screen).
-    o.menu_open = false;
     o.window_mapped = false;
-    XFlush(o.dpy);
-    g_screen_w.store(o.width);
-    g_screen_h.store(o.height);
-    std::fprintf(stderr, "[overlay] X11 window created (%dx%d, unmapped; INSERT shows it)\n",
-                 o.width, o.height);
+    std::fprintf(stderr, "[overlay] X11 window created (%dx%d, unmapped)\n", o.width, o.height);
     std::fflush(stderr);
-
-    // Top-level override-redirect overlay (no XReparentWindow into CS2).
     return true;
 }
 
@@ -3261,7 +3282,7 @@ void update_bounding_shape(LinuxOverlay& o, const OverlayFrame& frame) {
 }
 
 void render_overlay(LinuxOverlay& o, const OverlayFrame& frame) {
-    if (!o.cr || !o.window_mapped) return;
+    if (!o.cr || !o.win || !o.window_mapped) return;
     g_text_scale = cfg::font_factor();
     g_pulse = 0.85 + 0.15 * std::sin(seconds_now() * 2.2);
     refresh_accent();
